@@ -1,35 +1,37 @@
 import React, { useState, useEffect } from 'react';
 import api from '../api';
+import { extractApiError, extractList } from '../utils/helpers';
 import './AttendanceMarkingPage.css';
 
 export function AttendanceMarkingPage({ courseId, courseTitle, onBack }) {
     const [students, setStudents] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
-    const [markingDate] = useState(new Date().toISOString().split('T')[0]);
     const [classTime, setClassTime] = useState('10:00');
     const [attendanceMap, setAttendanceMap] = useState({});
     const [isSaving, setIsSaving] = useState(false);
+    const [statusMsg, setStatusMsg] = useState({ type: '', text: '' });
 
     useEffect(() => {
         const fetchStudents = async () => {
+            setIsLoading(true);
+            setStatusMsg({ type: '', text: '' });
             try {
                 const res = await api.get(`attendance/course-students/${courseId}/`);
-                if (res.data && res.data.success) {
-                    setStudents(res.data.data);
-                    // Initialize all as present by default
-                    const initialMap = {};
-                    res.data.data.forEach(s => {
-                        initialMap[s.id] = true;
-                    });
-                    setAttendanceMap(initialMap);
-                }
+                const list = extractList(res);
+                setStudents(list);
+                const initialMap = {};
+                list.forEach(s => {
+                    initialMap[s.id] = true;
+                });
+                setAttendanceMap(initialMap);
             } catch (err) {
                 console.error("Error fetching students:", err);
+                setStatusMsg({ type: 'error', text: extractApiError(err, 'Failed to fetch enrolled students.') });
             } finally {
                 setIsLoading(false);
             }
         };
-        fetchStudents();
+        if (courseId) fetchStudents();
     }, [courseId]);
 
     const toggleAttendance = (studentId) => {
@@ -41,6 +43,7 @@ export function AttendanceMarkingPage({ courseId, courseTitle, onBack }) {
 
     const handleSave = async () => {
         setIsSaving(true);
+        setStatusMsg({ type: '', text: '' });
         try {
             const records = students.map(s => ({
                 student: s.id,
@@ -54,11 +57,11 @@ export function AttendanceMarkingPage({ courseId, courseTitle, onBack }) {
             };
 
             await api.post('attendance/mark/', payload);
-            alert("Attendance marked successfully!");
-            onBack();
+            setStatusMsg({ type: 'success', text: 'Attendance marked successfully!' });
+            setTimeout(() => onBack(), 1000);
         } catch (err) {
             console.error("Error saving attendance:", err);
-            alert("Failed to save attendance.");
+            setStatusMsg({ type: 'error', text: extractApiError(err, 'Failed to save attendance.') });
         } finally {
             setIsSaving(false);
         }
@@ -123,11 +126,11 @@ export function AttendanceMarkingPage({ courseId, courseTitle, onBack }) {
                         <div key={student.id} className="roster-row" onClick={() => toggleAttendance(student.id)}>
                             <div className="student-info-main">
                                 <div className="avatar-mini">
-                                    {student.name[0]}
+                                    {(student.name || 'S')[0].toUpperCase()}
                                 </div>
                                 <div className="text-info">
                                     <span className="name">{student.name}</span>
-                                    <span className="uid">UID: {student.uid}</span>
+                                    <span className="uid">{student.student_id ? `ID: S-${student.student_id}` : student.email}</span>
                                 </div>
                             </div>
                             <div className="status-toggle">
@@ -137,6 +140,12 @@ export function AttendanceMarkingPage({ courseId, courseTitle, onBack }) {
                             </div>
                         </div>
                     ))}
+                </div>
+            )}
+
+            {statusMsg.text && (
+                <div style={{ marginBottom: '1rem', padding: '0.8rem 1rem', borderRadius: '10px', background: statusMsg.type === 'error' ? 'rgba(239, 68, 68, 0.12)' : 'rgba(16, 185, 129, 0.12)', color: statusMsg.type === 'error' ? '#fca5a5' : '#6ee7b7' }}>
+                    {statusMsg.text}
                 </div>
             )}
 

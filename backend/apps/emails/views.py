@@ -4,9 +4,11 @@ Endpoints for contact forms, inbox reading, and campaign management.
 """
 import logging
 from rest_framework import generics, status
-from rest_framework.permissions import IsAuthenticated, IsAdminUser, AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+from apps.core.permissions import IsAdminOrStaff
 
 from .models import ContactMessage, EmailCampaign, EmailLog, InboxEmail
 from .serializers import (
@@ -78,7 +80,7 @@ class MyContactMessagesView(generics.ListAPIView):
 class AdminContactListView(generics.ListAPIView):
     """GET /api/v1/emails/admin/contacts/ — All contact messages (admin only)."""
     serializer_class = ContactMessageSerializer
-    permission_classes = [IsAdminUser]
+    permission_classes = [IsAdminOrStaff]
     queryset = ContactMessage.objects.all()
 
     def list(self, request, *args, **kwargs):
@@ -92,7 +94,7 @@ class AdminContactListView(generics.ListAPIView):
 
 class AdminContactReplyView(APIView):
     """POST /api/v1/emails/admin/contacts/<id>/reply/ — Reply to a contact message."""
-    permission_classes = [IsAdminUser]
+    permission_classes = [IsAdminOrStaff]
 
     def post(self, request, id):
         try:
@@ -127,7 +129,7 @@ class EmailCampaignListCreateView(generics.ListCreateAPIView):
     POST /api/v1/emails/campaigns/  — Create campaign
     """
     serializer_class = EmailCampaignSerializer
-    permission_classes = [IsAdminUser]
+    permission_classes = [IsAdminOrStaff]
     queryset = EmailCampaign.objects.all()
 
     def perform_create(self, serializer):
@@ -145,7 +147,7 @@ class EmailCampaignListCreateView(generics.ListCreateAPIView):
 
 class SendCampaignView(APIView):
     """POST /api/v1/emails/campaigns/<id>/send/ — Fire off a campaign via Celery."""
-    permission_classes = [IsAdminUser]
+    permission_classes = [IsAdminOrStaff]
 
     def post(self, request, id):
         try:
@@ -180,7 +182,7 @@ class SendCampaignView(APIView):
 class EmailLogListView(generics.ListAPIView):
     """GET /api/v1/emails/logs/ — View all sent email logs (admin)."""
     serializer_class = EmailLogSerializer
-    permission_classes = [IsAdminUser]
+    permission_classes = [IsAdminOrStaff]
     queryset = EmailLog.objects.all()
 
     def list(self, request, *args, **kwargs):
@@ -200,7 +202,7 @@ class EmailLogListView(generics.ListAPIView):
 class InboxEmailListView(generics.ListAPIView):
     """GET /api/v1/emails/inbox/ — List emails received in Gmail inbox."""
     serializer_class = InboxEmailSerializer
-    permission_classes = [IsAdminUser]
+    permission_classes = [IsAdminOrStaff]
     queryset = InboxEmail.objects.all()
 
     def list(self, request, *args, **kwargs):
@@ -211,7 +213,7 @@ class InboxEmailListView(generics.ListAPIView):
 
 class SyncInboxView(APIView):
     """POST /api/v1/emails/inbox/sync/ — Pull latest emails from Gmail IMAP."""
-    permission_classes = [IsAdminUser]
+    permission_classes = [IsAdminOrStaff]
 
     def post(self, request):
         try:
@@ -236,7 +238,7 @@ class SyncInboxView(APIView):
 
 class MarkInboxReadView(APIView):
     """PATCH /api/v1/emails/inbox/<id>/read/"""
-    permission_classes = [IsAdminUser]
+    permission_classes = [IsAdminOrStaff]
 
     def patch(self, request, id):
         try:

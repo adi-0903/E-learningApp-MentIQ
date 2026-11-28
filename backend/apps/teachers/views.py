@@ -2,12 +2,15 @@
 Teacher-specific views.
 All endpoints here are restricted to users with role='teacher'.
 """
+import logging
 from django.contrib.auth import get_user_model
 from django.db.models import Avg, Count, Max, Q
 from rest_framework import generics, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+logger = logging.getLogger(__name__)
 
 from apps.core.pagination import StandardPagination
 from apps.core.permissions import IsTeacher
@@ -121,7 +124,7 @@ class TeacherDashboardStatsView(APIView):
                 present = records.filter(is_present=True).count()
                 avg_attendance = round((present / records.count()) * 100)
         except Exception as e:
-            print(f"Stats Error Check: {e}")
+            logger.warning("Stats Error Check: %s", e)
 
         data = {
             'total_students': total_students,
@@ -142,9 +145,15 @@ class TeacherCoursesView(generics.ListAPIView):
     pagination_class = StandardPagination
 
     def get_queryset(self):
-        queryset = Course.objects.filter(
-            teacher=self.request.user, is_deleted=False
-        ).select_related('teacher')
+        queryset = (
+            Course.objects.filter(teacher=self.request.user, is_deleted=False)
+            .select_related('teacher')
+            .annotate(
+                _student_count=Count('enrollments', filter=Q(enrollments__is_active=True), distinct=True),
+                _lesson_count=Count('lessons', filter=Q(lessons__is_deleted=False), distinct=True),
+                _quiz_count=Count('quizzes', distinct=True),
+            )
+        )
 
         # Filter by publish status
         published = self.request.query_params.get('published')
@@ -474,7 +483,7 @@ class TeacherSessionBookingUpdateView(generics.UpdateAPIView):
                 data={'booking_id': str(instance.id), 'status': instance.status}
             )
         except Exception as e:
-            print(f"Booking Update Notification Failure: {e}")
+            logger.warning("Booking Update Notification Failure: %s", e)
 
 
 # ═══════════════════════════════════════════════════════════════

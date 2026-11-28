@@ -1,89 +1,13 @@
 import React, { useState } from 'react';
 import { Users, BrainCircuit, Trophy, ArrowRight, ArrowLeft } from 'lucide-react';
 import './OnboardingScreen.css';
+import { ONBOARDING_STEPS } from '../constants/onboarding';
 
-const ONBOARDING_STEPS = [
-    {
-        id: 1,
-        title: 'Step into the Future of Learning',
-        subtitle: 'Welcome to MentIQ. Experience a revolutionary way to learn and grow. Your personalized journey to excellence starts here.',
-        features: [
-            {
-                icon: <Users size={20} />,
-                title: 'Community Driven',
-                desc: 'Join thousands of learners worldwide.'
-            },
-            {
-                icon: <BrainCircuit size={20} />,
-                title: 'AI Companion',
-                desc: 'Get smart recommendations.'
-            }
-        ],
-        themeColor: 'teal',
-        graphicMain: '/Logo.png',
-        isPhoto: false
-    },
-    {
-        id: 2,
-        title: 'Expert Mentorship',
-        subtitle: 'Connect with world-class educators and mentors who are dedicated to your success and growth.',
-        features: [
-            {
-                icon: <Users size={20} />,
-                title: 'Live 1-on-1 Sessions',
-                desc: 'Book time with top industry experts.'
-            },
-            {
-                icon: <Users size={20} />,
-                title: 'Direct Messaging',
-                desc: 'Get unblocked quickly with real-time chat.'
-            }
-        ],
-        themeColor: 'indigo',
-        graphicMain: '/mentor_graphic.png',
-        isPhoto: true
-    },
-    {
-        id: 3,
-        title: 'AI-Powered Learning',
-        subtitle: 'Harness state-of-the-art AI to personalize your study path and accelerate learning beyond traditional methods.',
-        features: [
-            {
-                icon: <BrainCircuit size={20} />,
-                title: 'Smart Quizzes',
-                desc: 'Dynamically adjusted difficulty based on your skill.'
-            },
-            {
-                icon: <BrainCircuit size={20} />,
-                title: 'Instant Feedback',
-                desc: 'Code evaluation and essay grading in seconds.'
-            }
-        ],
-        themeColor: 'violet',
-        graphicMain: '/ai_graphic.png',
-        isPhoto: true
-    },
-    {
-        id: 4,
-        title: 'Achieve Your Goals',
-        subtitle: 'Track your progress, earn verified certificates, and bloom into the best version of yourself.',
-        features: [
-            {
-                icon: <Trophy size={20} />,
-                title: 'Shareable Certificates',
-                desc: 'Add them directly to your LinkedIn profile.'
-            },
-            {
-                icon: <Trophy size={20} />,
-                title: 'Progress Tracking',
-                desc: 'Visualize your daily streaks and knowledge growth.'
-            }
-        ],
-        themeColor: 'crimson',
-        graphicMain: '/goals_graphic.png',
-        isPhoto: true
-    }
-];
+const STEP_ICONS = {
+    users: <Users size={20} />,
+    brain: <BrainCircuit size={20} />,
+    trophy: <Trophy size={20} />,
+};
 
 export function OnboardingScreen({ onFinish }) {
     const [currentStep, setCurrentStep] = useState(0);
@@ -129,7 +53,7 @@ export function OnboardingScreen({ onFinish }) {
                         {step.features.map((feat, idx) => (
                             <div className="feature-row" key={idx}>
                                 <div className={`feature-icon-wrapper ${step.themeColor}`}>
-                                    {feat.icon}
+                                    {STEP_ICONS[feat.iconKey] || STEP_ICONS.users}
                                 </div>
                                 <div className="feature-text">
                                     <h3>{feat.title}</h3>

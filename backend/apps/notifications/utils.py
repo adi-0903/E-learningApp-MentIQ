@@ -1,5 +1,9 @@
+import logging
+
 from .models import Notification, NotificationSetting
 from .tasks import send_push_notification
+
+logger = logging.getLogger(__name__)
 
 def create_notification(user, title, body, notification_type=Notification.TypeChoices.SYSTEM, data=None):
     """
@@ -38,7 +42,7 @@ def create_notification(user, title, body, notification_type=Notification.TypeCh
             send_push_notification.delay(str(user.id), title, body, data or {})
         return notification
     except Exception as e:
-        print(f"Error creating notification: {e}")
+        logger.warning("Error creating notification: %s", e)
         return None
 
 
@@ -98,9 +102,9 @@ def bulk_create_notifications(users, title, body, notification_type=Notification
                 try:
                     send_push_notification.delay(str(u.id), title, body, data or {})
                 except Exception as e:
-                    print(f"Error queueing push notification for user {u.id}: {e}")
+                    logger.warning("Error queueing push notification for user %s: %s", u.id, e)
 
         return created
     except Exception as e:
-        print(f"Error bulk creating notifications: {e}")
+        logger.warning("Error bulk creating notifications: %s", e)
         return []

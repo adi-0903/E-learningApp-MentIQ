@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import './BadgeCard.css';
+import { isSafeHttpUrl } from '../utils/helpers';
 
 /**
  * BadgeCard Component - Displays individual badge with rarity styling
@@ -56,7 +57,7 @@ const BadgeCard = ({ badge, earned = false, showTooltip = true }) => {
             {/* Rarity Badge Icon */}
             <div className="badge-icon-container">
                 <img
-                    src={badgeData.icon_url || '/Qbit.png'}
+                    src={isSafeHttpUrl(badgeData.icon_url) ? badgeData.icon_url : '/Qbit.png'}
                     alt={badgeData.name}
                     className="badge-icon"
                 />
@@ -109,7 +110,7 @@ const BadgeCard = ({ badge, earned = false, showTooltip = true }) => {
             </div>
 
             {/* Certificate Link (if earned) */}
-            {isEarned && badge.certificate_url && (
+            {isEarned && isSafeHttpUrl(badge.certificate_url) && (
                 <a
                     href={badge.certificate_url}
                     target="_blank"

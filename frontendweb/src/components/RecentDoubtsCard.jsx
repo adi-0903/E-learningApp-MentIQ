@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { MessageCircle, ArrowRight } from 'lucide-react';
 import api from '../api';
+import { extractList } from '../utils/helpers';
 import './RecentDoubtsCard.css';
 
 export function RecentDoubtsCard({ onOpenDoubts }) {
@@ -8,12 +9,11 @@ export function RecentDoubtsCard({ onOpenDoubts }) {
     const [isLoading, setIsLoading] = useState(true);
 
     useEffect(() => {
-        api.get('doubts/')
+        api.get('teachers/bookings/')
             .then(res => {
-                if (res.data && res.data.success) {
-                    const unresolved = res.data.data.filter(d => d.status !== 'resolved').slice(0, 3);
-                    setDoubts(unresolved);
-                }
+                const items = extractList(res);
+                const pending = items.filter(d => d.status === 'pending').slice(0, 3);
+                setDoubts(pending);
             })
             .catch(err => {
                 console.error("Error fetching doubts", err);
@@ -51,9 +51,9 @@ export function RecentDoubtsCard({ onOpenDoubts }) {
                             <div className="doubt-info">
                                 <span className="student-name">
                                     {doubt.student_name || 'Student'}
-                                    <span className="course-tag">{doubt.course_title || 'General'}</span>
+                                    <span className="course-tag">{doubt.date ? `${doubt.date} ${doubt.time || ''}` : (doubt.course_title || '1:1 Session')}</span>
                                 </span>
-                                <span className="doubt-question text-ellipsis">{doubt.question}</span>
+                                <span className="doubt-question text-ellipsis">{doubt.topic || doubt.question}</span>
                             </div>
                         </div>
                     ))}

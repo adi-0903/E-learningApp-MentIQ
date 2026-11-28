@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import './CalendarCard.css';
 
 export function CalendarCard({ liveClasses = [], onRefresh }) {
-    const today = new Date();
+    const today = useMemo(() => new Date(), []);
     const [viewDate, setViewDate] = useState(new Date());
     const [selectedStatuses, setSelectedStatuses] = useState(['scheduled', 'live', 'ended']);
     const [currentMonthDate, setCurrentMonthDate] = useState(new Date());

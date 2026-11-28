@@ -1,24 +1,42 @@
 """
 Analytics views - Platform and course analytics (teacher/admin only).
 """
+import logging
+
 from django.db.models import Avg, Sum
 from rest_framework import generics
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.core.permissions import IsTeacher
+from apps.core.permissions import IsAdminOrTeacher
+from apps.courses.models import Course
 
 from .models import CourseAnalytics, DailyAnalytics, UserActivityLog
 from .serializers import CourseAnalyticsSerializer, DailyAnalyticsSerializer, UserActivityLogSerializer
+
+logger = logging.getLogger(__name__)
+
+_MAX_DAYS = 365
+_DEFAULT_DAYS = 30
+
+
+def _parse_days(params, default=_DEFAULT_DAYS):
+    """Return a safe positive int for 'days' query param (1 – MAX_DAYS)."""
+    try:
+        days = int(params.get('days', default))
+        return max(1, min(days, _MAX_DAYS))
+    except (TypeError, ValueError):
+        return default
 
 
 class PlatformAnalyticsView(APIView):
     """
     GET /api/v1/analytics/platform/
     Returns the latest platform-wide analytics snapshot.
+    Admin or teacher only.
     """
-    permission_classes = [IsAuthenticated, IsTeacher]
+    permission_classes = [IsAuthenticated, IsAdminOrTeacher]
 
     def get(self, request):
         latest = DailyAnalytics.objects.first()
@@ -33,13 +51,14 @@ class PlatformAnalyticsView(APIView):
 class PlatformAnalyticsHistoryView(generics.ListAPIView):
     """
     GET /api/v1/analytics/platform/history/?days=30
-    Returns daily analytics for the last N days.
+    Returns daily analytics for the last N days (max 365).
+    Admin or teacher only.
     """
     serializer_class = DailyAnalyticsSerializer
-    permission_classes = [IsAuthenticated, IsTeacher]
+    permission_classes = [IsAuthenticated, IsAdminOrTeacher]
 
     def get_queryset(self):
-        days = int(self.request.query_params.get('days', 30))
+        days = _parse_days(self.request.query_params)
         return DailyAnalytics.objects.all()[:days]
 
 
@@ -47,11 +66,24 @@ class CourseAnalyticsView(APIView):
     """
     GET /api/v1/analytics/course/<course_id>/
     Returns analytics for a specific course.
+    Only the owning teacher or an admin may access this.
     """
-    permission_classes = [IsAuthenticated, IsTeacher]
+    permission_classes = [IsAuthenticated, IsAdminOrTeacher]
 
     def get(self, request, course_id):
-        days = int(request.query_params.get('days', 30))
+        # ── SECURITY: teacher may only view their own course's analytics ──
+        if request.user.role == 'teacher':
+            if not Course.objects.filter(
+                id=course_id,
+                teacher=request.user,
+                is_deleted=False,
+            ).exists():
+                return Response(
+                    {'success': False, 'error': {'message': 'Course not found or not yours.'}},
+                    status=404,
+                )
+
+        days = _parse_days(request.query_params)
         analytics = CourseAnalytics.objects.filter(
             course_id=course_id
         ).order_by('-date')[:days]
@@ -105,20 +137,26 @@ class UserActivityLogView(APIView):
     def patch(self, request):
         log_id = request.data.get('log_id')
         duration = request.data.get('duration_seconds')
-        
+
         if not log_id:
             return Response({'success': False, 'message': 'log_id is required'}, status=400)
-            
+
         try:
             log = UserActivityLog.objects.get(id=log_id, user=request.user)
             if duration is not None:
-                log.duration_seconds = duration
-            
+                try:
+                    log.duration_seconds = int(duration)
+                except (TypeError, ValueError):
+                    return Response(
+                        {'success': False, 'message': 'duration_seconds must be an integer'},
+                        status=400,
+                    )
+
             # If they pass is_ending, set end_time
             if request.data.get('is_ending'):
                 from django.utils import timezone
                 log.end_time = timezone.now()
-                
+
             log.save()
             return Response({
                 'success': True,
@@ -126,3 +164,4 @@ class UserActivityLogView(APIView):
             })
         except UserActivityLog.DoesNotExist:
             return Response({'success': False, 'message': 'Log not found'}, status=404)
+

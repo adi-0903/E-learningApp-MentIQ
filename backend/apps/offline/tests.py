@@ -113,3 +113,90 @@ class InitiateDownloadSerializerTests(TestCase):
         serializer = InitiateDownloadSerializer(data=data)
         self.assertFalse(serializer.is_valid())
         self.assertIn('micro_lesson_id', serializer.errors)
+
+
+from django.test import override_settings
+from rest_framework import status
+from rest_framework.test import APIClient
+from apps.enrollments.models import Enrollment
+from apps.offline.models import OfflineDownload
+from apps.progress.models import CourseProgress, LessonProgress
+
+
+@override_settings(SECURE_SSL_REDIRECT=False, ALLOWED_HOSTS=['*'])
+class OfflineViewsAndSyncRegressionTests(TestCase):
+    """Regression tests for offline micro-lesson gating and LessonProgress sync."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.teacher = User.objects.create_user(
+            email='off_tc@mentiq.com', password='Password123!', name='OffTeacher', role='teacher'
+        )
+        self.student = User.objects.create_user(
+            email='off_st@mentiq.com', password='Password123!', name='OffStudent', role='student'
+        )
+        self.other_student = User.objects.create_user(
+            email='off_st2@mentiq.com', password='Password123!', name='OffOther', role='student'
+        )
+        self.course = Course.objects.create(
+            title='Offline Course', teacher=self.teacher, is_published=True, is_free=True
+        )
+        self.lesson = Lesson.objects.create(
+            course=self.course, title='Offline Lesson 1', sequence_number=1
+        )
+        self.micro_lesson = MicroLesson.objects.create(
+            lesson=self.lesson,
+            compressed_video_url='https://example.com/v.mp4',
+            file_size_bytes=2048,
+            duration_seconds=120,
+            compression_status=MicroLesson.CompressionStatus.COMPLETED,
+        )
+        Enrollment.objects.create(student=self.student, course=self.course, is_active=True)
+
+    def test_micro_lesson_list_and_detail_require_enrollment(self):
+        self.client.force_authenticate(user=self.other_student)
+        list_resp = self.client.get('/api/v1/offline/micro-lessons/')
+        self.assertEqual(list_resp.status_code, status.HTTP_200_OK)
+        results = list_resp.data.get('results', list_resp.data.get('data', []))
+        self.assertEqual(len(results), 0)
+
+        detail_resp = self.client.get(f'/api/v1/offline/micro-lessons/{self.micro_lesson.id}/')
+        self.assertEqual(detail_resp.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_sync_progress_updates_lesson_and_course_progress(self):
+        download = OfflineDownload.objects.create(
+            student=self.student,
+            micro_lesson=self.micro_lesson,
+            download_status=OfflineDownload.DownloadStatus.COMPLETED,
+        )
+        self.client.force_authenticate(user=self.student)
+        resp = self.client.post('/api/v1/offline/sync/', {
+            'download_id': str(download.id),
+            'progress_percentage': 100.0,
+            'last_position_seconds': 120,
+            'is_lesson_completed': True,
+        }, format='json')
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        lp = LessonProgress.objects.get(student=self.student, lesson=self.lesson)
+        self.assertTrue(lp.completed)
+        cp = CourseProgress.objects.get(student=self.student, course=self.course)
+        self.assertEqual(cp.progress_percentage, 100.0)
+
+    def test_bulk_sync_updates_lesson_progress(self):
+        download = OfflineDownload.objects.create(
+            student=self.student,
+            micro_lesson=self.micro_lesson,
+            download_status=OfflineDownload.DownloadStatus.COMPLETED,
+        )
+        self.client.force_authenticate(user=self.student)
+        resp = self.client.post('/api/v1/offline/sync/bulk/', {
+            'items': [{
+                'download_id': str(download.id),
+                'progress_percentage': 100.0,
+                'last_position_seconds': 120,
+                'is_lesson_completed': True,
+            }]
+        }, format='json')
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        lp = LessonProgress.objects.get(student=self.student, lesson=self.lesson)
+        self.assertTrue(lp.completed)

@@ -1,42 +1,45 @@
-import React, { useState, useEffect } from 'react';
-import './CourseCatalogPage.css'; // Use new premium styles
+import React, { useState, useEffect, useCallback } from 'react';
+import './CourseCatalogPage.css';
 import api from '../api';
 import { SuccessModal } from './SuccessModal';
+import { extractList, extractApiError } from '../utils/helpers';
 
 export function CourseCatalogPage({ onBack, onEnrollSuccess, userData }) {
     const [courses, setCourses] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
+    const [errorMsg, setErrorMsg] = useState('');
     const [enrollingId, setEnrollingId] = useState(null);
     const [successModal, setSuccessModal] = useState({ isOpen: false, courseTitle: '' });
 
-    const fetchAllCourses = async () => {
+    const fetchAllCourses = useCallback(async () => {
         setIsLoading(true);
+        setErrorMsg('');
         try {
             const res = await api.get('courses/');
-            if (res.data && res.data.success) {
-                // Filter out non-published courses just in case, though backend handles it
-                let fetchedCourses = res.data.data;
-                
-                // If student, only show courses for their grade level
-                if (userData?.role === 'student' && userData?.grade_level) {
-                    fetchedCourses = fetchedCourses.filter(c => c.grade_level === userData.grade_level);
-                }
-                
-                setCourses(fetchedCourses);
+            let fetchedCourses = extractList(res);
+
+            if (userData?.role === 'student' && userData?.grade_level) {
+                fetchedCourses = fetchedCourses.filter(
+                    c => !c.grade_level || c.grade_level === userData.grade_level
+                );
             }
+
+            setCourses(fetchedCourses);
         } catch (err) {
             console.error("Error fetching course catalog:", err);
+            setErrorMsg(extractApiError(err, 'Failed to load course catalog. Please try again.'));
         } finally {
             setIsLoading(false);
         }
-    };
+    }, [userData?.grade_level, userData?.role]);
 
     useEffect(() => {
         fetchAllCourses();
-    }, []);
+    }, [fetchAllCourses]);
 
     const handleEnroll = async (courseId) => {
         setEnrollingId(courseId);
+        setErrorMsg('');
         const course = courses.find(c => c.id === courseId);
         const courseTitle = course ? course.title : "your new mission";
 
@@ -48,8 +51,7 @@ export function CourseCatalogPage({ onBack, onEnrollSuccess, userData }) {
             }
         } catch (err) {
             console.error("Enrollment error:", err);
-            const msg = err.response?.data?.error?.message || "Failed to enroll. Please try again.";
-            alert(msg);
+            setErrorMsg(extractApiError(err, 'Failed to enroll. Please try again.'));
         } finally {
             setEnrollingId(null);
         }
@@ -65,6 +67,13 @@ export function CourseCatalogPage({ onBack, onEnrollSuccess, userData }) {
                 <h1 className="catalog-title">Mission Catalog</h1>
                 <p className="catalog-subtitle">Discover advanced learning modules and start your next great adventure in knowledge.</p>
             </div>
+
+            {errorMsg && (
+                <div style={{ marginBottom: '1.5rem', padding: '0.85rem 1.2rem', borderRadius: '12px', background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.35)', color: '#fca5a5', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>{errorMsg}</span>
+                    <button onClick={() => setErrorMsg('')} style={{ background: 'none', border: 'none', color: '#fca5a5', cursor: 'pointer', fontWeight: 'bold' }}>✕</button>
+                </div>
+            )}
 
             {isLoading ? (
                 <div className="course-loading">
@@ -82,14 +91,12 @@ export function CourseCatalogPage({ onBack, onEnrollSuccess, userData }) {
                         <div key={course.id} className="mission-card" onClick={() => !enrollingId && handleEnroll(course.id)}>
                             <div className="mission-banner">
                                 <img
-                                    src={course.thumbnail || `https://picsum.photos/seed/${course.id}/600/400`}
+                                    src={course.cover_image || course.thumbnail || `https://picsum.photos/seed/${course.id}/600/400`}
                                     alt={course.title}
                                 />
                                 <div className="mission-banner-overlay"></div>
                                 <div className="mission-grade-badge">
-                                    {course.grade_level 
-                                        ? `Grade ${course.grade_level}` 
-                                        : `Grade ${9 + ((course.title?.length || 0) % 3)}`}
+                                    {course.grade_level ? `Grade ${course.grade_level}` : 'All Grades'}
                                 </div>
                             </div>
 

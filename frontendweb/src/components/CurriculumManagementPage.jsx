@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import './CurriculumManagementPage.css';
 import api from '../api';
+import { extractApiError, extractList } from '../utils/helpers';
 
 export function CurriculumManagementPage({ courseId, onBack }) {
     const [activeTab, setActiveTab] = useState('lessons');
@@ -9,6 +10,7 @@ export function CurriculumManagementPage({ courseId, onBack }) {
     const [quizzes, setQuizzes] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState(null);
+    const [modalError, setModalError] = useState('');
 
     // Form states for modals
     const [showLessonModal, setShowLessonModal] = useState(false);
@@ -16,6 +18,8 @@ export function CurriculumManagementPage({ courseId, onBack }) {
     const [isSaving, setIsSaving] = useState(false);
     const [isEditingAsset, setIsEditingAsset] = useState(false);
     const [editingId, setEditingId] = useState(null);
+    const [removedQuestionIds, setRemovedQuestionIds] = useState([]);
+    const [deleteConfirm, setDeleteConfirm] = useState(null); // { type: 'lesson'|'quiz', id, title }
 
     const [lessonData, setLessonData] = useState({
         title: '',
@@ -30,7 +34,7 @@ export function CurriculumManagementPage({ courseId, onBack }) {
         title: '',
         description: '',
         passing_score: 70,
-        time_limit: 30,
+        duration: 30,
         questions: []
     });
 
@@ -45,11 +49,7 @@ export function CurriculumManagementPage({ courseId, onBack }) {
         type: 'MCQ' // UI state only
     });
 
-    useEffect(() => {
-        fetchCurriculum();
-    }, [courseId]);
-
-    const fetchCurriculum = async () => {
+    const fetchCurriculum = useCallback(async () => {
         setIsLoading(true);
         try {
             const [courseRes, lessonsRes, quizzesRes] = await Promise.all([
@@ -58,26 +58,25 @@ export function CurriculumManagementPage({ courseId, onBack }) {
                 api.get(`quizzes/?course=${courseId}`)
             ]);
 
-            if (courseRes.data?.success) setCourse(courseRes.data.data);
+                if (courseRes.data?.success) setCourse(courseRes.data.data);
 
-            // Backend StandardPagination returns: { success: true, data: [...], pagination: {...} }
-            const lessonsData = lessonsRes.data?.data;
-            const lessonList = Array.isArray(lessonsData) ? lessonsData : lessonsData?.results || [];
-            setLessons(lessonList);
+                setLessons(extractList(lessonsRes));
+                setQuizzes(extractList(quizzesRes));
 
-            const quizzesData = quizzesRes.data?.data;
-            const quizList = Array.isArray(quizzesData) ? quizzesData : quizzesData?.results || [];
-            setQuizzes(quizList);
+            } catch (err) {
+                console.error("Fetch error:", err);
+                setError(extractApiError(err, 'Failed to synchronize curriculum vault.'));
+            } finally {
+                setIsLoading(false);
+            }
+        }, [courseId]);
 
-        } catch (err) {
-            console.error("Fetch error:", err);
-            setError("Failed to synchronize curriculum vault.");
-        } finally {
-            setIsLoading(false);
-        }
-    };
+    useEffect(() => {
+        fetchCurriculum();
+    }, [fetchCurriculum]);
 
     const handleEditLesson = (lesson) => {
+        setModalError('');
         setLessonData({
             title: lesson.title,
             description: lesson.description || '',
@@ -91,17 +90,32 @@ export function CurriculumManagementPage({ courseId, onBack }) {
         setShowLessonModal(true);
     };
 
-    const handleEditQuiz = (quiz) => {
+    const handleEditQuiz = async (quiz) => {
+        setModalError('');
+        setRemovedQuestionIds([]);
+        setEditingId(quiz.id);
+        setIsEditingAsset(true);
+        setShowQuizModal(true);
+
+        let initialQuestions = quiz.questions || [];
+        if (initialQuestions.length === 0 && (quiz.question_count || 0) > 0) {
+            try {
+                const detailRes = await api.get(`quizzes/${quiz.id}/`);
+                if (detailRes.data?.success && Array.isArray(detailRes.data.data?.questions)) {
+                    initialQuestions = detailRes.data.data.questions;
+                }
+            } catch (err) {
+                console.error('Failed to load quiz questions for editing:', err);
+            }
+        }
+
         setQuizData({
             title: quiz.title,
             description: quiz.description || '',
             passing_score: quiz.passing_score || 70,
-            time_limit: quiz.time_limit || 30,
-            questions: quiz.questions || []
+            duration: quiz.duration ?? quiz.time_limit ?? 30,
+            questions: initialQuestions,
         });
-        setEditingId(quiz.id);
-        setIsEditingAsset(true);
-        setShowQuizModal(true);
     };
 
     const handleCreateLesson = async (e) => {
@@ -139,7 +153,7 @@ export function CurriculumManagementPage({ courseId, onBack }) {
             });
         } catch (err) {
             console.error('Save lesson error:', err.response?.data || err);
-            alert('Failed to save lesson.');
+            setModalError(extractApiError(err, 'Failed to save lesson.'));
         } finally {
             setIsSaving(false);
         }
@@ -149,14 +163,40 @@ export function CurriculumManagementPage({ courseId, onBack }) {
         e.preventDefault();
         setIsSaving(true);
         setError(null);
+        setModalError('');
         try {
+            const sanitizedQuestions = quizData.questions.map(({ type: _type, ...q }, idx) => ({
+                ...q,
+                sequence_number: q.sequence_number || idx + 1,
+            }));
             const payload = {
-                ...quizData,
-                course: courseId
+                title: quizData.title,
+                description: quizData.description,
+                passing_score: quizData.passing_score,
+                duration: parseInt(quizData.duration, 10) || 30,
+                questions: sanitizedQuestions,
+                course: courseId,
             };
 
             if (isEditingAsset) {
-                await api.put(`quizzes/${editingId}/`, payload);
+                await api.put(`quizzes/${editingId}/`, {
+                    title: quizData.title,
+                    description: quizData.description,
+                    passing_score: quizData.passing_score,
+                    duration: parseInt(quizData.duration, 10) || 30,
+                    course: courseId,
+                });
+
+                for (const qId of removedQuestionIds) {
+                    await api.delete(`quizzes/${editingId}/questions/?question_id=${encodeURIComponent(qId)}`);
+                }
+
+                for (let idx = 0; idx < sanitizedQuestions.length; idx++) {
+                    const q = sanitizedQuestions[idx];
+                    if (!q.id) {
+                        await api.post(`quizzes/${editingId}/questions/`, q);
+                    }
+                }
             } else {
                 await api.post('quizzes/', payload);
             }
@@ -164,37 +204,38 @@ export function CurriculumManagementPage({ courseId, onBack }) {
             setShowQuizModal(false);
             setIsEditingAsset(false);
             setEditingId(null);
+            setRemovedQuestionIds([]);
             fetchCurriculum();
-            setQuizData({ title: '', description: '', passing_score: 70, time_limit: 30, questions: [] });
+            setQuizData({ title: '', description: '', passing_score: 70, duration: 30, questions: [] });
             setCurrentQuestion({
                 question_text: '', option_a: '', option_b: '',
                 option_c: '', option_d: '', correct_answer: '', explanation: '', type: 'MCQ'
             });
         } catch (err) {
             console.error('Save quiz error:', err.response?.data || err);
-            alert('Failed to save quiz.');
+            setModalError(extractApiError(err, 'Failed to save quiz.'));
         } finally {
             setIsSaving(false);
         }
     };
 
-    const handleDeleteLesson = async (id) => {
-        if (!window.confirm("Archive this lesson from curriculum?")) return;
-        try {
-            await api.delete(`lessons/${id}/`);
-            fetchCurriculum();
-        } catch (err) {
-            alert("Removal failed.");
-        }
+    const handleDeleteLesson = (lesson) => {
+        setDeleteConfirm({ type: 'lesson', id: lesson.id, title: lesson.title });
     };
 
-    const handleDeleteQuiz = async (id) => {
-        if (!window.confirm("Remove this assessment from course?")) return;
+    const handleDeleteQuiz = (quiz) => {
+        setDeleteConfirm({ type: 'quiz', id: quiz.id, title: quiz.title });
+    };
+
+    const confirmDeleteAsset = async () => {
+        if (!deleteConfirm) return;
+        const { type, id } = deleteConfirm;
+        setDeleteConfirm(null);
         try {
-            await api.delete(`quizzes/${id}/`);
+            await api.delete(type === 'lesson' ? `lessons/${id}/` : `quizzes/${id}/`);
             fetchCurriculum();
         } catch (err) {
-            alert("Removal failed.");
+            setError(extractApiError(err, 'Removal failed.'));
         }
     };
 
@@ -237,6 +278,11 @@ export function CurriculumManagementPage({ courseId, onBack }) {
 
             {/* Main Content Area */}
             <div className="mgmt-content">
+                {error && (
+                    <div style={{ marginBottom: '1rem', padding: '0.85rem 1.2rem', borderRadius: '12px', background: 'rgba(239, 68, 68, 0.12)', color: '#fca5a5' }}>
+                        {error}
+                    </div>
+                )}
                 <div className="section-actions">
                     <h2 className="section-title">
                         {activeTab === 'lessons' ? 'Course Lessons' : activeTab === 'videos' ? 'Video Lectures' : 'Assessments'}
@@ -246,8 +292,9 @@ export function CurriculumManagementPage({ courseId, onBack }) {
                         onClick={() => {
                             setIsEditingAsset(false);
                             setEditingId(null);
-                            setLessonData({ title: '', description: '', content: '', file_type: 'video', video_url: '', duration: 0 });
-                            setQuizData({ title: '', description: '', passing_score: 70, time_limit: 30, questions: [] });
+                            setModalError('');
+                            setLessonData({ title: '', description: '', content: '', file_type: activeTab === 'videos' ? 'video' : 'document', video_url: '', duration: 0 });
+                            setQuizData({ title: '', description: '', passing_score: 70, duration: 30, questions: [] });
                             activeTab === 'quizzes' ? setShowQuizModal(true) : setShowLessonModal(true);
                         }}
                     >
@@ -269,14 +316,14 @@ export function CurriculumManagementPage({ courseId, onBack }) {
                                 <button className="op-btn edit" onClick={() => handleEditLesson(lesson)}>
                                     <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7M18.5 2.5a2.121 2.121 0 113 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                                 </button>
-                                <button className="op-btn delete" onClick={() => handleDeleteLesson(lesson.id)}>
+                                <button className="op-btn delete" onClick={() => handleDeleteLesson(lesson)}>
                                     <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
                                 </button>
                             </div>
                         </div>
                     ))}
 
-                    {activeTab === 'videos' && videos.map((video, idx) => (
+                    {activeTab === 'videos' && videos.map((video) => (
                         <div key={video.id} className="asset-card video-card">
                             <div className="video-thumb">
                                 <svg width="32" height="32" fill="white" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"></path></svg>
@@ -290,7 +337,7 @@ export function CurriculumManagementPage({ courseId, onBack }) {
                                 <button className="op-btn edit" onClick={() => handleEditLesson(video)}>
                                     <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7M18.5 2.5a2.121 2.121 0 113 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                                 </button>
-                                <button className="op-btn delete" onClick={() => handleDeleteLesson(video.id)}>
+                                <button className="op-btn delete" onClick={() => handleDeleteLesson(video)}>
                                     <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
                                 </button>
                             </div>
@@ -309,7 +356,7 @@ export function CurriculumManagementPage({ courseId, onBack }) {
                                 <button className="op-btn edit" onClick={() => handleEditQuiz(quiz)}>
                                     <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7M18.5 2.5a2.121 2.121 0 113 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                                 </button>
-                                <button className="op-btn delete" onClick={() => handleDeleteQuiz(quiz.id)}>
+                                <button className="op-btn delete" onClick={() => handleDeleteQuiz(quiz)}>
                                     <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
                                 </button>
                             </div>
@@ -462,8 +509,8 @@ export function CurriculumManagementPage({ courseId, onBack }) {
                                         <input
                                             type="number"
                                             className="curriculum-form-input"
-                                            value={quizData.time_limit}
-                                            onChange={e => setQuizData({ ...quizData, time_limit: parseInt(e.target.value) || 0 })}
+                                            value={quizData.duration}
+                                            onChange={e => setQuizData({ ...quizData, duration: parseInt(e.target.value, 10) || 0 })}
                                         />
                                     </div>
                                 </div>
@@ -538,9 +585,10 @@ export function CurriculumManagementPage({ courseId, onBack }) {
                                         className="curriculum-add-q-btn"
                                         onClick={() => {
                                             if (!currentQuestion.question_text || !currentQuestion.option_a || !currentQuestion.option_b || !currentQuestion.correct_answer) {
-                                                alert("Please complete the question and at least two options, and mark the correct answer.");
+                                                setModalError("Please complete the question, at least two options, and mark the correct answer.");
                                                 return;
                                             }
+                                            setModalError('');
                                             setQuizData({
                                                 ...quizData,
                                                 questions: [...quizData.questions, { ...currentQuestion, sequence_number: quizData.questions.length + 1 }]
@@ -555,6 +603,12 @@ export function CurriculumManagementPage({ courseId, onBack }) {
                                     </button>
                                 </div>
 
+                                {modalError && (
+                                    <div style={{ marginTop: '0.75rem', padding: '0.7rem', borderRadius: '10px', background: 'rgba(239, 68, 68, 0.12)', color: '#fca5a5', fontSize: '0.85rem' }}>
+                                        {modalError}
+                                    </div>
+                                )}
+
                                 {quizData.questions.length > 0 && (
                                     <div className="curriculum-q-preview-list">
                                         {quizData.questions.map((q, idx) => (
@@ -565,10 +619,15 @@ export function CurriculumManagementPage({ courseId, onBack }) {
                                                     <button
                                                         className="q-preview-delete"
                                                         type="button"
-                                                        onClick={() => setQuizData({
-                                                            ...quizData,
-                                                            questions: quizData.questions.filter((_, i) => i !== idx)
-                                                        })}
+                                                        onClick={() => {
+                                                            if (q.id) {
+                                                                setRemovedQuestionIds(prev => [...prev, q.id]);
+                                                            }
+                                                            setQuizData({
+                                                                ...quizData,
+                                                                questions: quizData.questions.filter((_, i) => i !== idx)
+                                                            });
+                                                        }}
                                                     >
                                                         &times;
                                                     </button>
@@ -581,10 +640,27 @@ export function CurriculumManagementPage({ courseId, onBack }) {
                             <div className="curriculum-modal-actions">
                                 <button type="button" className="curriculum-cancel-btn" onClick={() => setShowQuizModal(false)}>CANCEL</button>
                                 <button type="submit" className="curriculum-submit-btn" disabled={isSaving}>
-                                    {isSaving ? 'CREATING...' : 'CREATE QUIZ'}
+                                    {isSaving ? 'SAVING...' : (isEditingAsset ? 'UPDATE QUIZ' : 'CREATE QUIZ')}
                                 </button>
                             </div>
                         </form>
+                    </div>
+                </div>
+            )}
+            {deleteConfirm && (
+                <div className="curriculum-modal-overlay fade-in">
+                    <div className="curriculum-modal-content" style={{ maxWidth: '420px' }}>
+                        <div className="curriculum-modal-header">
+                            <h2 className="curriculum-modal-title">Confirm Removal</h2>
+                            <button className="curriculum-modal-close" onClick={() => setDeleteConfirm(null)}>&times;</button>
+                        </div>
+                        <p style={{ color: '#cbd5e1', marginBottom: '1.5rem' }}>
+                            Are you sure you want to remove <strong>{deleteConfirm.title}</strong> from this course?
+                        </p>
+                        <div className="curriculum-modal-actions">
+                            <button type="button" className="curriculum-cancel-btn" onClick={() => setDeleteConfirm(null)}>CANCEL</button>
+                            <button type="button" className="curriculum-submit-btn" style={{ background: '#ef4444' }} onClick={confirmDeleteAsset}>REMOVE</button>
+                        </div>
                     </div>
                 </div>
             )}

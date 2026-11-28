@@ -24,28 +24,61 @@ api.interceptors.request.use(
     }
 );
 
-// Optional: refresh expired tokens seamlessly
+// Refresh expired tokens seamlessly using a single-flight lock to prevent rotation races
+let refreshPromise = null;
+
+function expireSession() {
+    localStorage.removeItem('accessToken');
+    localStorage.removeItem('refreshToken');
+    window.dispatchEvent(new CustomEvent('auth:session_expired'));
+}
+
 api.interceptors.response.use(
     (response) => response,
     async (error) => {
         const originalRequest = error.config;
-        if (error.response && error.response.status === 401 && !originalRequest._retry) {
+        if (
+            error.response &&
+            error.response.status === 401 &&
+            originalRequest &&
+            !originalRequest._retry &&
+            !originalRequest.url?.includes('auth/token/refresh/') &&
+            !originalRequest.url?.includes('auth/login/')
+        ) {
             originalRequest._retry = true;
+            const refreshToken = localStorage.getItem('refreshToken');
+            if (!refreshToken) {
+                expireSession();
+                return Promise.reject(error);
+            }
+
             try {
-                const refreshToken = localStorage.getItem('refreshToken');
-                if (refreshToken) {
-                    const res = await axios.post(`${API_URL}auth/token/refresh/`, { refresh: refreshToken });
-                    const newAccess = res.data?.access || res.data?.data?.access;
-                    if (newAccess) {
-                        localStorage.setItem('accessToken', newAccess);
-                        originalRequest.headers['Authorization'] = `Bearer ${newAccess}`;
-                        return api(originalRequest);
-                    }
+                if (!refreshPromise) {
+                    refreshPromise = axios
+                        .post(`${API_URL}auth/token/refresh/`, { refresh: refreshToken })
+                        .then((res) => {
+                            const newAccess = res.data?.access || res.data?.data?.access;
+                            const newRefresh = res.data?.refresh || res.data?.data?.refresh;
+                            if (!newAccess) {
+                                throw new Error('No access token returned on refresh');
+                            }
+                            localStorage.setItem('accessToken', newAccess);
+                            if (newRefresh) {
+                                localStorage.setItem('refreshToken', newRefresh);
+                            }
+                            return newAccess;
+                        })
+                        .finally(() => {
+                            refreshPromise = null;
+                        });
                 }
-            } catch (err) {
-                localStorage.removeItem('accessToken');
-                localStorage.removeItem('refreshToken');
-                window.dispatchEvent(new CustomEvent('auth:session_expired'));
+
+                const newAccess = await refreshPromise;
+                originalRequest.headers['Authorization'] = `Bearer ${newAccess}`;
+                return api(originalRequest);
+            } catch (refreshError) {
+                expireSession();
+                return Promise.reject(refreshError);
             }
         }
         return Promise.reject(error);

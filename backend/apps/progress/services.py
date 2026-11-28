@@ -3,11 +3,27 @@ import cloudinary
 import cloudinary.uploader
 from django.conf import settings
 from django.utils import timezone
-from django.db.models import Count, Q, F
+from django.db.models import Count, ExpressionWrapper, F, FloatField, Q
 from PIL import Image, ImageDraw, ImageFont
 import io
 import os
 from .models import AchievementBadge, StudentBadge
+
+
+def _count_quiz_attempts_above_pct(student, min_percentage):
+    """Count student's quiz attempts whose percentage score meets min_percentage."""
+    from apps.quizzes.models import QuizAttempt
+    return (
+        QuizAttempt.objects.filter(student=student, total_questions__gt=0)
+        .annotate(
+            pct_score=ExpressionWrapper(
+                F('score') * 100.0 / F('total_questions'),
+                output_field=FloatField(),
+            )
+        )
+        .filter(pct_score__gte=min_percentage)
+        .count()
+    )
 
 
 def check_and_award_badge(student, criteria_type, context_data=None):
@@ -37,31 +53,37 @@ def check_and_award_badge(student, criteria_type, context_data=None):
         
         # Check specific criteria type
         if criteria_type == 'first_quiz':
-            return award_if_criteria_met(student_badge, badge, 1, context_data.get('quiz_completed', False))
-        
+            if 'quiz_completed' in context_data:
+                return award_if_criteria_met(student_badge, badge, 1, bool(context_data['quiz_completed']))
+            from apps.quizzes.models import QuizAttempt
+            quiz_count = QuizAttempt.objects.filter(student=student).count()
+            return award_if_criteria_met(student_badge, badge, quiz_count, quiz_count >= badge.criteria_threshold)
+
         elif criteria_type == 'quiz_novice':
             # Complete 5 quizzes with 70%+
-            from apps.quizzes.models import QuizAttempt
-            quiz_count = QuizAttempt.objects.filter(
-                student=student,
-                score__gte=70
-            ).count()
+            quiz_count = _count_quiz_attempts_above_pct(student, 70)
             return award_if_criteria_met(student_badge, badge, quiz_count, quiz_count >= badge.criteria_threshold)
         
         elif criteria_type == 'quiz_warrior':
             # Complete 20 quizzes with 85%+
-            from apps.quizzes.models import QuizAttempt
-            quiz_count = QuizAttempt.objects.filter(
-                student=student,
-                score__gte=85
-            ).count()
+            quiz_count = _count_quiz_attempts_above_pct(student, 85)
             return award_if_criteria_met(student_badge, badge, quiz_count, quiz_count >= badge.criteria_threshold)
-        
+
         elif criteria_type == 'streak_7days':
-            # Check current streak (would need tracking in user profile)
-            streak_days = context_data.get('current_streak', 0)
+            # Use explicit internal context_data if supplied; otherwise query DB
+            if 'current_streak' in context_data:
+                streak_days = context_data['current_streak']
+            else:
+                from django.utils import timezone as tz
+                from datetime import timedelta
+                from apps.analytics.models import UserActivityLog
+                cutoff = tz.now() - timedelta(days=7)
+                streak_days = UserActivityLog.objects.filter(
+                    user=student,
+                    start_time__gte=cutoff,
+                ).dates('start_time', 'day').count()
             return award_if_criteria_met(student_badge, badge, streak_days, streak_days >= badge.criteria_threshold)
-        
+
         elif criteria_type == 'course_completion':
             # Complete first course
             from apps.progress.models import CourseProgress
@@ -73,8 +95,7 @@ def check_and_award_badge(student, criteria_type, context_data=None):
         
         elif criteria_type == 'quiz_master':
             # 50 quizzes with 90%+
-            from apps.quizzes.models import QuizAttempt
-            count = QuizAttempt.objects.filter(student=student, score__gte=90).count()
+            count = _count_quiz_attempts_above_pct(student, 90)
             return award_if_criteria_met(student_badge, badge, count, count >= badge.criteria_threshold)
             
         elif criteria_type == 'perfect_score':
@@ -108,9 +129,14 @@ def check_and_award_badge(student, criteria_type, context_data=None):
             return award_if_criteria_met(student_badge, badge, count, count >= badge.criteria_threshold)
         
         else:
-            # Generic criteria checking
-            current_progress = context_data.get('current_value', 0)
-            return award_if_criteria_met(student_badge, badge, current_progress, current_progress >= badge.criteria_threshold)
+            if 'current_value' in context_data:
+                current_progress = context_data['current_value']
+                return award_if_criteria_met(student_badge, badge, current_progress, current_progress >= badge.criteria_threshold)
+            return {
+                'awarded': False,
+                'message': f'Unknown badge criteria type: {criteria_type}',
+                'progress': 0,
+            }
             
     except AchievementBadge.DoesNotExist:
         return {
@@ -139,9 +165,6 @@ def award_if_criteria_met(student_badge, badge, current_progress, criteria_met):
         badge.save()
         
         # Generate certificate in background (optional)
-        # Note: This import is placed here as per user instruction to resolve merge conflict.
-        # In a typical Python project, imports are at the top of the file.
-        from .services import generate_certificate 
         try:
             cert_data = generate_certificate(student_badge)
         except Exception:
@@ -370,7 +393,7 @@ def create_simple_certificate(badge, student):
         title_font = ImageFont.truetype("arial.ttf", 48)
         subtitle_font = ImageFont.truetype("arial.ttf", 32)
         text_font = ImageFont.truetype("arial.ttf", 28)
-    except:
+    except OSError:
         title_font = ImageFont.load_default()
         subtitle_font = ImageFont.load_default()
         text_font = ImageFont.load_default()
@@ -418,7 +441,7 @@ def add_text_to_certificate(template_path, badge, student):
         title_font = ImageFont.truetype("arial.ttf", 48)
         subtitle_font = ImageFont.truetype("arial.ttf", 32)
         text_font = ImageFont.truetype("arial.ttf", 28)
-    except:
+    except OSError:
         title_font = ImageFont.load_default()
         subtitle_font = ImageFont.load_default()
         text_font = ImageFont.load_default()

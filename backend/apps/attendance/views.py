@@ -52,9 +52,16 @@ class AttendanceHistoryView(generics.ListAPIView):
     """View history of attendance sessions for a course."""
     permission_classes = [IsAuthenticated, IsTeacher]
     serializer_class = AttendanceSessionSerializer
-    
+
     def get_queryset(self):
+        import uuid
         course_id = self.request.query_params.get('course_id')
+        if not course_id:
+            return AttendanceSession.objects.filter(teacher=self.request.user).prefetch_related('records', 'records__student')
+        try:
+            uuid.UUID(str(course_id))
+        except ValueError:
+            return AttendanceSession.objects.none()
         return AttendanceSession.objects.filter(
             course_id=course_id,
             teacher=self.request.user

@@ -21,7 +21,7 @@ urlpatterns = [
     
     # Student Handshake (Approval)
     path('student/requests/', ListPendingLinkRequestsView.as_view(), name='student-link-requests'),
-    path('student/requests/<int:request_id>/approve/', ApproveLinkRequestView.as_view(), name='approve-link-request'),
+    path('student/requests/<uuid:request_id>/approve/', ApproveLinkRequestView.as_view(), name='approve-link-request'),
     
     # Dashboard Home
     path('children/', MyChildrenProgressView.as_view(), name='my-children'),

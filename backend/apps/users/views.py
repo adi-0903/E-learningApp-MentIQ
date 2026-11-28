@@ -1,19 +1,24 @@
 """
 Authentication and user management views.
 """
+import logging
+import os
+import secrets
+from datetime import timedelta
+
 from django.contrib.auth import get_user_model
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.utils import timezone
 from rest_framework import generics, parsers, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
-
-import secrets
-from datetime import timedelta
-from django.utils import timezone
-import os
 from twilio.rest import Client
+
+logger = logging.getLogger(__name__)
 from .models import PhoneOTP
 from .serializers import (
     ChangePasswordSerializer,
@@ -185,7 +190,7 @@ class RequestPhoneOTPView(APIView):
         if not target_phone.startswith('+'):
             target_phone = f'+91{target_phone}'  # Default to India country code
 
-        print(f"DEBUG: Attempting to send OTP to {target_phone} via Twilio")
+        logger.debug("Attempting to send OTP to %s via Twilio", target_phone)
 
         # Update user's phone number if provided and different
         if phone_number != user.phone_number:
@@ -220,12 +225,12 @@ class RequestPhoneOTPView(APIView):
                     from_=twilio_phone,
                     to=target_phone
                 )
-                print(f"Twilio SMS Sent: {message.sid}")
+                logger.info("Twilio SMS sent: sid=%s", message.sid)
             else:
-                print("Twilio credentials missing. Using simulation.")
+                logger.warning("Twilio credentials missing; phone OTP queued in DB only.")
 
         except Exception as e:
-            print(f"Twilio Error: {e}")
+            logger.warning("Twilio Error sending phone OTP: %s", e)
 
         return Response({
             'success': True,
@@ -351,13 +356,13 @@ class ForgotPasswordRequestView(APIView):
                 send_otp_email_task.apply_async(args=[str(user.id), otp_code], connect_timeout=2)
                 sent_via.append("Email")
             except Exception as e:
-                print(f"Celery Error: {e}. Falling back to sync email.")
+                logger.warning("Celery Error sending password reset OTP: %s. Falling back to sync email.", e)
                 try:
                     from apps.emails.email_utils import send_otp_email
                     if send_otp_email(user, otp_code):
                         sent_via.append("Email")
                 except Exception as sync_e:
-                    print(f"Sync Email Error: {sync_e}")
+                    logger.warning("Sync Email Error sending password reset OTP: %s", sync_e)
 
         # Try sending via SMS if phone exists
         if user.phone_number:
@@ -373,7 +378,7 @@ class ForgotPasswordRequestView(APIView):
                     if not target_phone.startswith('+'):
                         target_phone = f'+91{target_phone}'
 
-                    print(f"DEBUG: Attempting to send Password Reset OTP to {target_phone} via Twilio")
+                    logger.debug("Attempting to send Password Reset OTP via Twilio for user=%s", user.id)
 
                     client = Client(account_sid, auth_token)
                     client.messages.create(
@@ -383,13 +388,13 @@ class ForgotPasswordRequestView(APIView):
                     )
                     sent_via.append("SMS")
             except Exception as e:
-                print(f"Twilio Error: {e}")
+                logger.warning("Twilio Error during password reset: %s", e)
 
         if not sent_via:
-            # Fallback for local development or if both failed
+            logger.warning("Password reset OTP generated for user=%s with no active delivery channel.", user.id)
             return Response({
                 'success': True,
-                'message': f'OTP generated (Simulation: {otp_code}). Please check logs.',
+                'message': 'If your delivery channels are configured, a verification code has been dispatched.',
             })
 
         return Response({
@@ -467,6 +472,14 @@ class ForgotPasswordVerifyView(APIView):
             return Response({
                 'success': False,
                 'message': 'Invalid or expired verification code.'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            validate_password(new_password, user)
+        except DjangoValidationError as exc:
+            return Response({
+                'success': False,
+                'message': ' '.join(exc.messages),
             }, status=status.HTTP_400_BAD_REQUEST)
 
         # Mark OTP as used

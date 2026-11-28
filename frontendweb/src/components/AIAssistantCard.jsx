@@ -83,7 +83,7 @@ export function AIAssistantCard({ userRole }) {
             } else {
                 setMessages(prev => [...prev, { role: 'ai', text: 'Error: Could not get response.' }]);
             }
-        } catch (error) {
+        } catch (_error) {
             setMessages(prev => [...prev, { role: 'ai', text: 'Sorry, I am having trouble connecting to the server.' }]);
         } finally {
             setIsLoading(false);
@@ -148,7 +148,7 @@ export function AIAssistantCard({ userRole }) {
         setInputValue(tip);
     };
 
-    const renderChatContent = (endRef, isModal) => (
+    const renderChatContent = (isModal) => (
         <div className={`ai-chat-inner ${isModal ? 'ai-modal-inner' : ''}`}>
             <div className="ai-chat-area">
                 {messages.length === 0 ? (
@@ -170,7 +170,7 @@ export function AIAssistantCard({ userRole }) {
                                 </div>
                             </div>
                         )}
-                        <div ref={endRef} />
+                        <div ref={isModal ? messagesEndRefExpanded : messagesEndRefSmall} />
                     </div>
                 )}
             </div>
@@ -435,7 +435,7 @@ export function AIAssistantCard({ userRole }) {
                     <h2 className="card-title">QBit AI {isTeacher ? 'T.A.' : 'Tutor'}</h2>
                     <Maximize2 onClick={handleExpandClick} className="card-action" size={16} style={{ cursor: 'pointer' }} />
                 </div>
-                {renderChatContent(messagesEndRefSmall, false)}
+                {renderChatContent(false)}
             </div>
 
             {isExpanded && (
@@ -466,7 +466,7 @@ export function AIAssistantCard({ userRole }) {
                         </div>
 
                         <div className="ai-modal-body">
-                            {activeTab === 'chat' && renderChatContent(messagesEndRefExpanded, true)}
+                            {activeTab === 'chat' && renderChatContent(true)}
                             {activeTab === 'flashcards' && renderFlashcards()}
                             {activeTab === 'planner' && renderPlanner()}
                         </div>

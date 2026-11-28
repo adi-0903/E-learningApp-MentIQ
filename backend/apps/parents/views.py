@@ -192,27 +192,19 @@ class ChildEnrolledCoursesView(BaseParentView):
 class ChildKnowledgeGraphView(StudentKnowledgeGraphView):
     """
     Fetch the knowledge graph for a specific child.
-    Inherits from StudentKnowledgeGraphView but overrides authorization and student selection.
+    Inherits from StudentKnowledgeGraphView but enforces parent-child link authorization.
     """
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request, student_id):
         if not request.user.is_parent:
             return Response({"error": "Only parents can access this view."}, status=status.HTTP_403_FORBIDDEN)
-            
-        parent = ParentAccount.objects.get(user=request.user)
-        # Ensure student is linked to this parent
+
+        parent, _ = ParentAccount.objects.get_or_create(user=request.user)
         try:
             student = parent.children.get(id=student_id)
-        except:
+        except Exception:
             return Response({"error": "This student is not linked to your account."}, status=status.HTTP_403_FORBIDDEN)
-            
-        # Re-use the student graph logic but for the specific child
-        # We need to temporarily mock request.user as the student for the base class logic to work
-        original_user = request.user
-        request.user = student
-        try:
-            response = super().get(request)
-            return response
-        finally:
-            request.user = original_user
+
+        data = self.build_graph_payload(student)
+        return Response({'success': True, 'data': data})

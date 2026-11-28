@@ -1,15 +1,21 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import ReactDOM from 'react-dom';
-import { ArrowLeft, Search, Plus, Eye, UserX, KeyRound, X, Send, MessageSquare } from 'lucide-react';
+import { ArrowLeft, Search, Plus, Eye, UserX, X, MessageSquare } from 'lucide-react';
 import api from '../api';
+import { extractApiError, extractPaginationMeta, getAvatarFallback } from '../utils/helpers';
+import { AdminPersonalMessageModal } from './AdminPersonalMessageModal';
+import { PaginationBar } from '../components/PaginationBar';
 import './AdminUsers.css';
 
-export function AdminTeachers({ onBack, onViewDetail }) {
+export function AdminTeachers({ onBack, onViewDetail, autoOpenCreate = false }) {
     const [teachers, setTeachers] = useState([]);
     const [count, setCount] = useState(0);
+    const [page, setPage] = useState(1);
+    const [pageMeta, setPageMeta] = useState({ hasNext: false, hasPrevious: false, totalPages: 1 });
     const [loading, setLoading] = useState(true);
+    const [tableError, setTableError] = useState('');
     const [search, setSearch] = useState('');
-    const [showModal, setShowModal] = useState(false);
+    const [showModal, setShowModal] = useState(autoOpenCreate);
     const [formData, setFormData] = useState({ name: '', email: '', password: '', phone_number: '', bio: '' });
     const [formError, setFormError] = useState('');
     const [formSuccess, setFormSuccess] = useState('');
@@ -18,30 +24,42 @@ export function AdminTeachers({ onBack, onViewDetail }) {
     // Personal announcement modal state
     const [showMsgModal, setShowMsgModal] = useState(false);
     const [msgTarget, setMsgTarget] = useState(null);
-    const [msgForm, setMsgForm] = useState({ title: '', content: '', priority: 'high' });
-    const [msgSending, setMsgSending] = useState(false);
-    const [msgSuccess, setMsgSuccess] = useState('');
-    const [msgError, setMsgError] = useState('');
 
     useEffect(() => {
-        fetchTeachers();
-    }, [search]);
+        if (autoOpenCreate) setShowModal(true);
+    }, [autoOpenCreate]);
 
-    const fetchTeachers = async () => {
+    const fetchTeachers = useCallback(async (signal) => {
         try {
             setLoading(true);
-            const res = await api.get(`admin/teachers/?search=${search}`);
+            setTableError('');
+            const res = await api.get(`admin/teachers/?search=${encodeURIComponent(search)}&page=${page}`, { signal });
             if (res.data?.success) {
                 const data = res.data.data;
-                setTeachers(Array.isArray(data) ? data : data.results || []);
-                setCount(res.data.count || 0);
+                const list = Array.isArray(data) ? data : data.results || [];
+                setTeachers(list);
+                setCount(res.data.count || list.length);
+                setPageMeta(extractPaginationMeta(res, list.length));
             }
         } catch (err) {
+            if (err.name === 'CanceledError' || err.code === 'ERR_CANCELED') return;
             console.error('Failed to load teachers:', err);
+            setTableError(extractApiError(err, 'Failed to load teachers.'));
         } finally {
             setLoading(false);
         }
-    };
+    }, [search, page]);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => {
+            fetchTeachers(controller.signal);
+        }, 250);
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+        };
+    }, [fetchTeachers]);
 
     const handleCreate = async (e) => {
         e.preventDefault();
@@ -60,23 +78,7 @@ export function AdminTeachers({ onBack, onViewDetail }) {
                 }, 1500);
             }
         } catch (err) {
-            const errData = err.response?.data;
-            if (errData?.error) {
-                // Backend returns { success: false, error: { code, message, details } }
-                const errorObj = errData.error;
-                if (errorObj.details && typeof errorObj.details === 'object' && Object.keys(errorObj.details).length > 0) {
-                    const detailMessages = Object.values(errorObj.details).flat().join(' ');
-                    setFormError(detailMessages);
-                } else {
-                    setFormError(errorObj.message || 'Failed to create teacher.');
-                }
-            } else if (errData) {
-                // Fallback for non-standard error formats
-                const messages = typeof errData === 'string' ? errData : Object.values(errData).flat().join(' ');
-                setFormError(messages || 'Failed to create teacher.');
-            } else {
-                setFormError('Network error. Please try again.');
-            }
+            setFormError(extractApiError(err, 'Failed to create teacher.'));
         } finally {
             setSubmitting(false);
         }
@@ -84,52 +86,20 @@ export function AdminTeachers({ onBack, onViewDetail }) {
 
     const handleDeactivate = async (e, id) => {
         e.stopPropagation();
+        setTableError('');
         try {
             await api.post(`admin/teachers/${id}/deactivate/`);
             fetchTeachers();
         } catch (err) {
             console.error('Failed to toggle teacher status:', err);
+            setTableError(extractApiError(err, 'Failed to update teacher status.'));
         }
     };
 
     const openMsgModal = (e, teacher) => {
         e.stopPropagation();
         setMsgTarget({ id: teacher.id, name: teacher.name, email: teacher.email });
-        setMsgForm({ title: '', content: '', priority: 'high' });
-        setMsgSuccess('');
-        setMsgError('');
         setShowMsgModal(true);
-    };
-
-    const handleSendMsg = async () => {
-        if (!msgForm.title.trim() || !msgForm.content.trim()) {
-            setMsgError('Title and message are required.');
-            return;
-        }
-        setMsgSending(true);
-        setMsgError('');
-        setMsgSuccess('');
-        try {
-            const res = await api.post(`admin/teachers/${msgTarget.id}/send-announcement/`, {
-                title: msgForm.title.trim(),
-                content: msgForm.content.trim(),
-                priority: msgForm.priority,
-            });
-            if (res.data?.success) {
-                setMsgSuccess(res.data.message || 'Message sent!');
-                setTimeout(() => {
-                    setShowMsgModal(false);
-                    setMsgSuccess('');
-                }, 1800);
-            }
-        } catch (err) {
-            const msg = err.response?.data?.error?.message
-                || err.response?.data?.message
-                || 'Failed to send message.';
-            setMsgError(msg);
-        } finally {
-            setMsgSending(false);
-        }
     };
 
     return (
@@ -150,7 +120,7 @@ export function AdminTeachers({ onBack, onViewDetail }) {
                             type="text"
                             placeholder="Search by name, email, ID..."
                             value={search}
-                            onChange={(e) => setSearch(e.target.value)}
+                            onChange={(e) => { setSearch(e.target.value); setPage(1); }}
                         />
                     </div>
                     <button className="admin-add-btn" onClick={() => setShowModal(true)}>
@@ -158,6 +128,13 @@ export function AdminTeachers({ onBack, onViewDetail }) {
                     </button>
                 </div>
             </div>
+
+            {tableError && (
+                <div className="admin-form-error" style={{ marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>{tableError}</span>
+                    <button type="button" className="admin-view-all-btn" onClick={() => fetchTeachers()}>Retry</button>
+                </div>
+            )}
 
             {/* Table */}
             <div className="admin-table-wrapper">
@@ -192,7 +169,7 @@ export function AdminTeachers({ onBack, onViewDetail }) {
                                     <td>
                                         <div className="admin-table-user">
                                             <img
-                                                src={t.profile_image_url || t.profile_avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(t.name)}&background=0891b2&color=fff&bold=true`}
+                                                src={t.profile_image_url || t.profile_avatar || getAvatarFallback(t.name, '0891b2')}
                                                 alt={t.name}
                                             />
                                             <div>
@@ -230,6 +207,15 @@ export function AdminTeachers({ onBack, onViewDetail }) {
                     </tbody>
                 </table>
             </div>
+
+            <PaginationBar
+                page={page}
+                totalPages={pageMeta.totalPages}
+                hasNext={pageMeta.hasNext}
+                hasPrevious={pageMeta.hasPrevious}
+                totalCount={count}
+                onPageChange={setPage}
+            />
 
             {/* Create Teacher Modal */}
             {showModal && ReactDOM.createPortal(
@@ -304,82 +290,15 @@ export function AdminTeachers({ onBack, onViewDetail }) {
                 document.body
             )}
 
-            {/* Send Personal Announcement Modal */}
-            {showMsgModal && ReactDOM.createPortal(
-                <div className="admin-modal-overlay" onClick={() => setShowMsgModal(false)}>
-                    <div className="admin-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '540px' }}>
-                        <div className="admin-modal-header">
-                            <h2><MessageSquare size={20} /> Send Personal Message</h2>
-                            <button className="admin-modal-close" onClick={() => setShowMsgModal(false)}>
-                                <X />
-                            </button>
-                        </div>
-                        <div className="admin-modal-body">
-                            {/* Recipient preview */}
-                            <div className="admin-audience-preview" style={{ marginBottom: '1.2rem' }}>
-                                <div className="admin-audience-preview-icon">
-                                    <img
-                                        src={`https://ui-avatars.com/api/?name=${encodeURIComponent(msgTarget?.name || '')}&background=0891b2&color=fff&bold=true&size=40`}
-                                        alt=""
-                                        style={{ width: 40, height: 40, borderRadius: '50%' }}
-                                    />
-                                </div>
-                                <div className="admin-audience-preview-text">
-                                    <strong>Sending to: {msgTarget?.name}</strong>
-                                    <span>{msgTarget?.email} — Only this teacher will see this message as a popup.</span>
-                                </div>
-                            </div>
-
-                            <div className="admin-form-group">
-                                <label>Subject</label>
-                                <input
-                                    type="text"
-                                    placeholder="e.g. Regarding Course Schedule"
-                                    value={msgForm.title}
-                                    onChange={(e) => setMsgForm({ ...msgForm, title: e.target.value })}
-                                />
-                            </div>
-
-                            <div className="admin-form-group">
-                                <label>Message</label>
-                                <textarea
-                                    placeholder="Write your personal message to this teacher..."
-                                    value={msgForm.content}
-                                    onChange={(e) => setMsgForm({ ...msgForm, content: e.target.value })}
-                                    rows={5}
-                                    style={{ resize: 'vertical' }}
-                                />
-                            </div>
-
-                            <div className="admin-form-group">
-                                <label>Priority</label>
-                                <select
-                                    value={msgForm.priority}
-                                    onChange={(e) => setMsgForm({ ...msgForm, priority: e.target.value })}
-                                >
-                                    <option value="normal">Normal</option>
-                                    <option value="high">High — Shows as popup twice</option>
-                                    <option value="urgent">Urgent — Shows popup every visit</option>
-                                </select>
-                            </div>
-
-                            {msgError && <div className="admin-form-error">{msgError}</div>}
-                            {msgSuccess && <div className="admin-form-success">{msgSuccess}</div>}
-
-                            <button
-                                className="admin-submit-btn"
-                                onClick={handleSendMsg}
-                                disabled={msgSending || !msgForm.title.trim() || !msgForm.content.trim()}
-                            >
-                                {msgSending ? 'Sending...' : (
-                                    <><Send size={16} /> Send Personal Message</>
-                                )}
-                            </button>
-                        </div>
-                    </div>
-                </div>,
-                document.body
-            )}
+            <AdminPersonalMessageModal
+                isOpen={showMsgModal}
+                target={msgTarget}
+                roleLabel="teacher"
+                endpointPrefix="teachers"
+                accentColor="0891b2"
+                placeholderSubject="e.g. Regarding Course Schedule"
+                onClose={() => setShowMsgModal(false)}
+            />
         </div>
     );
 }

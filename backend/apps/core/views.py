@@ -31,17 +31,19 @@ class HealthCheckView(APIView):
             health['services']['database'] = {'status': 'down', 'error': str(e)}
             health['status'] = 'degraded'
 
-        # Check Redis Cache
+        # Check Cache
+        cache_backend = settings.CACHES.get('default', {}).get('BACKEND', '')
+        cache_type = 'redis' if 'redis' in cache_backend.lower() else 'locmem'
         try:
             cache.set('health_check', 'ok', 10)
             result = cache.get('health_check')
             if result == 'ok':
-                health['services']['cache'] = {'status': 'up', 'type': 'redis'}
+                health['services']['cache'] = {'status': 'up', 'type': cache_type}
             else:
-                health['services']['cache'] = {'status': 'degraded'}
+                health['services']['cache'] = {'status': 'degraded', 'type': cache_type}
                 health['status'] = 'degraded'
         except Exception as e:
-            health['services']['cache'] = {'status': 'down', 'error': str(e)}
+            health['services']['cache'] = {'status': 'down', 'type': cache_type, 'error': str(e)}
             health['status'] = 'degraded'
 
         # Check Celery

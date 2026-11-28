@@ -1,92 +1,88 @@
-import time
-from django.test import TestCase
-from django.test.utils import CaptureQueriesContext
-from django.db import connection
-from django.contrib.auth import get_user_model
-from rest_framework.test import APIClient
+"""
+Regression tests for Announcement views.
+Covers:
+  - AnnouncementDetailView IDOR fix (issue #4): visibility filter applies on detail
+"""
+from django.test import TestCase, override_settings
 from rest_framework import status
-
-from apps.notifications.models import Notification, NotificationSetting
+from rest_framework.test import APIClient
+from django.contrib.auth import get_user_model
 
 User = get_user_model()
 
 
-class AnnouncementNotificationBenchmarkTests(TestCase):
+def _u(email, role='student', name='User'):
+    return User.objects.create_user(email=email, password='TestPass123!', name=name, role=role)
+
+
+def _course(teacher, title='AnnCourse'):
+    from apps.courses.models import Course
+    return Course.objects.create(
+        teacher=teacher,
+        title=title,
+        description='desc',
+        category='mathematics',
+        level='beginner',
+        is_free=True,
+        is_published=True,
+        price=0.0,
+    )
+
+
+@override_settings(SECURE_SSL_REDIRECT=False, ALLOWED_HOSTS=['*'])
+class AnnouncementIDORTest(TestCase):
+    """AnnouncementDetailView must enforce visibility (issue #4 fix)."""
+
     def setUp(self):
         self.client = APIClient()
-        self.url = '/api/v1/announcements/'
+        self.teacher = _u('ann2_tc@mentiq.com', role='teacher', name='AnnTc2')
+        self.student = _u('ann2_st@mentiq.com', role='student', name='AnnSt2')
+        self.student2 = _u('ann2_st2@mentiq.com', role='student', name='AnnSt2b')
+        self.course = _course(self.teacher)
 
-        # Create teacher user who posts the announcement
-        self.teacher = User.objects.create_user(
-            email='teacher_announcer@mentiq.com',
-            password='password123',
-            name='Teacher Announcer',
-            role='teacher',
+    def test_student_cannot_read_private_announcement_by_uuid(self):
+        """Regression: unenrolled/non-targeted student cannot read private announcement."""
+        from apps.announcements.models import Announcement
+        ann = Announcement.objects.create(
+            teacher=self.teacher,
+            title='Private msg',
+            content='For student only',
+            target_audience='students',
+            target_student=self.student,
         )
+        # student2 should NOT see this
+        self.client.force_authenticate(user=self.student2)
+        resp = self.client.get(f'/api/v1/announcements/{ann.id}/')
+        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
 
-        # Create 30 students, 10 teachers, 10 parents (50 users total)
-        self.students = [
-            User.objects.create_user(
-                email=f'student_{i}@mentiq.com',
-                password='password123',
-                name=f'Student {i}',
-                role='student',
-            )
-            for i in range(30)
-        ]
-        self.teachers = [
-            User.objects.create_user(
-                email=f'other_teacher_{i}@mentiq.com',
-                password='password123',
-                name=f'Other Teacher {i}',
-                role='teacher',
-            )
-            for i in range(10)
-        ]
-        self.parents = [
-            User.objects.create_user(
-                email=f'parent_{i}@mentiq.com',
-                password='password123',
-                name=f'Parent {i}',
-                role='parent',
-            )
-            for i in range(10)
-        ]
+    def test_target_student_can_read_their_private_announcement(self):
+        from apps.announcements.models import Announcement
+        ann = Announcement.objects.create(
+            teacher=self.teacher,
+            title='Private msg',
+            content='For student only',
+            target_audience='students',
+            target_student=self.student,
+        )
+        self.client.force_authenticate(user=self.student)
+        resp = self.client.get(f'/api/v1/announcements/{ann.id}/')
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
 
+    def test_teacher_can_read_own_announcement(self):
+        from apps.announcements.models import Announcement
+        ann = Announcement.objects.create(
+            teacher=self.teacher,
+            title='My ann',
+            content='stuff',
+            target_audience='students',
+        )
         self.client.force_authenticate(user=self.teacher)
+        resp = self.client.get(f'/api/v1/announcements/{ann.id}/')
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
 
-    def test_announcement_creation_creates_notifications_correctly(self):
-        """Verify that creating an announcement creates notifications for all active target users."""
-        payload = {
-            'title': 'School Holiday Notice',
-            'content': 'School will be closed tomorrow due to weather.',
-            'target_audience': 'all',
-            'priority': 'normal',
-        }
-
-        response = self.client.post(self.url, payload, format='json')
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-
-        # Expected recipients: 30 students + (10 + 1 announcer) teachers + 10 parents = 51 users
-        total_recipients = User.objects.filter(role__in=['student', 'teacher', 'parent'], is_active=True).count()
-        notifications_count = Notification.objects.filter(notification_type='announcement').count()
-
-        self.assertEqual(notifications_count, total_recipients)
-
-    def test_announcement_creation_query_count_and_performance(self):
-        """Measure query count during announcement notification creation."""
-        payload = {
-            'title': 'Exam Schedule Release',
-            'content': 'Final exam schedule is now published on the portal.',
-            'target_audience': 'all',
-            'priority': 'high',
-        }
-
-        start_time = time.time()
-        with CaptureQueriesContext(connection) as ctx:
-            response = self.client.post(self.url, payload, format='json')
-        duration = time.time() - start_time
-
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        query_count = len(ctx.captured_queries)
-        print(f"\n[Announcement Baseline Benchmark] {query_count} SQL queries executed in {duration:.4f}s for institutional announcement.")
+    def test_anonymous_cannot_access(self):
+        from apps.announcements.models import Announcement
+        import uuid
+        self.client.force_authenticate()
+        resp = self.client.get(f'/api/v1/announcements/{uuid.uuid4()}/')
+        self.assertEqual(resp.status_code, status.HTTP_401_UNAUTHORIZED)

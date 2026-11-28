@@ -1,6 +1,8 @@
 """
 Progress views - Mark lessons complete, get progress, and Badge System.
 """
+import logging
+
 from django.db.models import Count, Q
 from django.utils import timezone
 from rest_framework import status
@@ -10,6 +12,7 @@ from rest_framework.views import APIView
 from rest_framework.generics import ListAPIView, RetrieveAPIView
 
 from apps.core.permissions import IsStudent
+from apps.enrollments.models import Enrollment
 from apps.lessons.models import Lesson
 
 from .models import CourseProgress, LessonProgress, AchievementBadge, StudentBadge
@@ -22,12 +25,16 @@ from .serializers import (
     LeaderboardEntrySerializer,
 )
 
+logger = logging.getLogger(__name__)
+
 
 class MarkLessonCompleteView(APIView):
     """
     POST /api/v1/progress/complete/
     Mark a lesson as completed for the current student.
     Automatically recalculates course progress.
+    Student must have an active enrollment in the course and the course must
+    be published (or the student already enrolled before it was unpublished).
     """
     permission_classes = [IsAuthenticated, IsStudent]
 
@@ -44,6 +51,21 @@ class MarkLessonCompleteView(APIView):
             return Response(
                 {'success': False, 'error': {'message': 'Lesson not found.'}},
                 status=status.HTTP_404_NOT_FOUND,
+            )
+
+        # ── SECURITY: student must be actively enrolled in the course ──────
+        if not Enrollment.objects.filter(
+            student=request.user,
+            course=lesson.course,
+            is_active=True,
+        ).exists():
+            logger.warning(
+                "MarkLessonComplete denied: user=%s not enrolled in course=%s",
+                request.user.id, lesson.course.id,
+            )
+            return Response(
+                {'success': False, 'error': {'message': 'You are not enrolled in this course.'}},
+                status=status.HTTP_403_FORBIDDEN,
             )
 
         # Create or update lesson progress
@@ -189,35 +211,54 @@ class LeaderboardView(APIView):
 class AwardBadgeView(APIView):
     """
     POST /api/v1/progress/badges/earn/
-    Automatically award badge to student if criteria met.
-    Body: {"criteria_type": "quiz_mastery", "context_data": {...}}
+    Server-side badge evaluation — criteria_type must be a known server-side
+    type; all client-supplied numeric shortcut values (streak, current_value)
+    are IGNORED. The server queries its own data to determine eligibility.
+    Only a student can call this endpoint.
     """
-    permission_classes = [IsAuthenticated]
-    
+    permission_classes = [IsAuthenticated, IsStudent]
+
+    # Whitelist: only these types are accepted; unknown strings are rejected.
+    _SERVER_SIDE_CRITERIA = {
+        'first_quiz', 'quiz_novice', 'quiz_warrior', 'quiz_master',
+        'perfect_score', 'speed_demon', 'course_completion', 'streak_7days',
+        'elite_scholar',
+    }
+
     def post(self, request):
         from .services import check_and_award_badge
-        
+
         criteria_type = request.data.get('criteria_type')
-        context_data = request.data.get('context_data', {})
-        
+
         if not criteria_type:
-            return Response({
-                'success': False,
-                'error': {'message': 'criteria_type is required'}
-            }, status=status.HTTP_400_BAD_REQUEST)
-        
-        # Check and award badge
-        result = check_and_award_badge(request.user, criteria_type, context_data)
-        
+            return Response(
+                {'success': False, 'error': {'message': 'criteria_type is required'}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # ── SECURITY: reject unknown / generic criteria to prevent spoofing ──
+        if criteria_type not in self._SERVER_SIDE_CRITERIA:
+            logger.warning(
+                "AwardBadge rejected unknown criteria_type=%r for user=%s",
+                criteria_type, request.user.id,
+            )
+            return Response(
+                {'success': False, 'error': {'message': 'Unknown badge criteria type.'}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Pass an empty context so services.py always queries from DB,
+        # never trusting client-supplied numeric values.
+        result = check_and_award_badge(request.user, criteria_type, context_data={})
+
         if result.get('awarded'):
             return Response({
                 'success': True,
                 'message': f"🏆 Badge earned: {result['badge_name']}",
-                'data': result
+                'data': result,
             })
-        else:
-            return Response({
-                'success': False,
-                'message': result.get('message', 'Criteria not met yet'),
-                'data': result
-            }, status=status.HTTP_400_BAD_REQUEST)
+        return Response({
+            'success': False,
+            'message': result.get('message', 'Criteria not met yet'),
+            'data': result,
+        }, status=status.HTTP_400_BAD_REQUEST)

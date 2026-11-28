@@ -1,14 +1,24 @@
 import React, { useState, useEffect } from 'react';
-import axios from 'axios';
-import { API_URL } from '../api';
+import { badgeAPI } from '../api';
+import { extractList } from '../utils/helpers';
 import BadgeCard from './BadgeCard';
 import './BadgeGallery.css';
+
+const SPARKLE_POSITIONS = [
+    { left: '22%', top: '24%' },
+    { left: '72%', top: '22%' },
+    { left: '18%', top: '66%' },
+    { left: '78%', top: '62%' },
+    { left: '46%', top: '16%' },
+    { left: '52%', top: '76%' },
+];
 
 /**
  * BadgeGallery Component - Displays all earned badges with filters
  */
-const BadgeGallery = () => {
+const BadgeGallery = ({ onNavigate }) => {
     const [badges, setBadges] = useState([]);
+    const [totalByRarity, setTotalByRarity] = useState({ COMMON: 0, RARE: 0, EPIC: 0, LEGENDARY: 0, MYTHIC: 0 });
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
     const [filter, setFilter] = useState('all');
@@ -21,27 +31,28 @@ const BadgeGallery = () => {
     const fetchBadges = async () => {
         try {
             setLoading(true);
-            const token = localStorage.getItem('accessToken');
-            
-            const earnedRes = await axios.get(`${API_URL}progress/my-badges/`, {
-                headers: { 'Authorization': `Bearer ${token}` }
-            }).catch(() => ({ data: [] }));
+            const [earnedRes, availableRes] = await Promise.all([
+                badgeAPI.getMyBadges(),
+                badgeAPI.getAvailableBadges().catch(() => []),
+            ]);
 
-            const extractArray = (res) => {
-                if (!res || !res.data) return [];
-                if (Array.isArray(res.data)) return res.data;
-                if (res.data.success && Array.isArray(res.data.data)) return res.data.data;
-                if (Array.isArray(res.data.results)) return res.data.results;
-                return [];
-            };
+            const earnedBadgesRaw = extractList(earnedRes);
+            const availableBadgesRaw = extractList(availableRes);
 
-            const earnedBadgesRaw = extractArray(earnedRes);
+            const totals = { COMMON: 0, RARE: 0, EPIC: 0, LEGENDARY: 0, MYTHIC: 0 };
+            availableBadgesRaw.forEach(b => {
+                const rarity = b?.rarity || b?.badge?.rarity;
+                if (rarity && totals[rarity] !== undefined) {
+                    totals[rarity]++;
+                }
+            });
+            setTotalByRarity(totals);
 
             const processedBadges = earnedBadgesRaw.map(earned => ({
                 ...earned,
-                is_earned: true
+                is_earned: true,
             }));
-            
+
             setBadges(processedBadges);
             setError(null);
         } catch (err) {
@@ -65,9 +76,10 @@ const BadgeGallery = () => {
                 return new Date(b.awarded_at) - new Date(a.awarded_at);
             case 'oldest':
                 return new Date(a.awarded_at) - new Date(b.awarded_at);
-            case 'rarity':
+            case 'rarity': {
                 const rarityOrder = { MYTHIC: 5, LEGENDARY: 4, EPIC: 3, RARE: 2, COMMON: 1 };
                 return rarityOrder[b.badge?.rarity] - rarityOrder[a.badge?.rarity];
+            }
             default:
                 return 0;
         }
@@ -198,7 +210,7 @@ const BadgeGallery = () => {
                                 <div 
                                     className="rarity-progress-fill" 
                                     style={{ 
-                                        width: `${Math.min((rarityCounts[r.rarity] / Math.max(rarityCounts[r.rarity], 1)) * 100, 100)}%`,
+                                        width: `${Math.min((rarityCounts[r.rarity] / Math.max(totalByRarity[r.rarity] || rarityCounts[r.rarity], 1)) * 100, 100)}%`,
                                         background: `linear-gradient(90deg, ${r.color} 0%, ${r.color}88 100%)`,
                                         boxShadow: `0 0 20px ${r.color}66`
                                     }}
@@ -299,10 +311,10 @@ const BadgeGallery = () => {
                             <div className="empty-badge">
                                 <span className="empty-icon">🏅</span>
                                 <div className="empty-sparkles">
-                                    {[...Array(6)].map((_, i) => (
+                                    {SPARKLE_POSITIONS.map((pos, i) => (
                                         <span key={i} className="sparkle" style={{ 
-                                            left: `${20 + Math.random() * 60}%`,
-                                            top: `${20 + Math.random() * 60}%`,
+                                            left: pos.left,
+                                            top: pos.top,
                                             animationDelay: `${i * 0.2}s`
                                         }}>✨</span>
                                     ))}
@@ -315,11 +327,11 @@ const BadgeGallery = () => {
                             and finish courses to unlock amazing badges and showcase your achievements.
                         </p>
                         <div className="empty-actions">
-                            <button className="cta-primary" onClick={() => window.location.href = '/courses'}>
+                            <button className="cta-primary" onClick={() => onNavigate?.('courses')}>
                                 <span>🚀</span>
                                 <span>Start Learning</span>
                             </button>
-                            <button className="cta-secondary" onClick={() => window.location.href = '/dashboard'}>
+                            <button className="cta-secondary" onClick={() => onNavigate?.('dashboard')}>
                                 <span>📊</span>
                                 <span>View Dashboard</span>
                             </button>

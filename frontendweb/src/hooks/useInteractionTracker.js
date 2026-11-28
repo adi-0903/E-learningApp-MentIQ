@@ -31,6 +31,7 @@ import api from '../api';
 // ─── Constants ───────────────────────────────────────────────────
 const BATCH_INTERVAL_MS = 30_000; // 30 seconds
 const MAX_EVENTS_PER_BATCH = 20;
+const MAX_QUEUE_SIZE = 100;
 
 // ─── Helpers ─────────────────────────────────────────────────────
 function generateSessionId() {
@@ -62,7 +63,7 @@ export function useInteractionTracker(options = {}) {
 
   const eventsRef = useRef([]);
   const sessionIdRef = useRef('');
-  const sessionStartRef = useRef(Date.now());
+  const sessionStartRef = useRef(0);
   const batchTimerRef = useRef(null);
 
   // Typing tracking refs
@@ -76,16 +77,17 @@ export function useInteractionTracker(options = {}) {
   // Mouse tracking refs
   const lastMouseMoveRef = useRef(0);
   const mouseDistanceRef = useRef(0);
-  const lastMousePosRef = useRef({ x: 0, y: 0 });
+  const lastMousePosRef = useRef(null);
   const clickCountRef = useRef(0);
   const rapidClickCountRef = useRef(0);
   const lastClickTimeRef = useRef(0);
+  const keydownBackspaceRef = useRef(false);
 
   // Scroll tracking refs
   const scrollEventsRef = useRef([]);
 
   // Idle tracking refs
-  const lastActivityRef = useRef(Date.now());
+  const lastActivityRef = useRef(0);
   const idleTimerRef = useRef(null);
 
   // Build context
@@ -107,8 +109,8 @@ export function useInteractionTracker(options = {}) {
     } catch (error) {
       // Silently fail — don't disrupt UX
       console.debug('[InteractionTracker] Batch send failed:', error);
-      // Put events back for retry
-      eventsRef.current = [...batch, ...eventsRef.current];
+      // Put events back for retry up to MAX_QUEUE_SIZE
+      eventsRef.current = [...batch, ...eventsRef.current].slice(0, MAX_QUEUE_SIZE);
     }
   }, []);
 
@@ -139,6 +141,7 @@ export function useInteractionTracker(options = {}) {
 
     sessionIdRef.current = getStoredSessionId();
     sessionStartRef.current = Date.now();
+    lastActivityRef.current = Date.now();
 
     contextRef.current = {
       ...(screen ? { screen } : {}),
@@ -152,7 +155,7 @@ export function useInteractionTracker(options = {}) {
       const now = Date.now();
       recordActivity();
 
-      if (lastMousePosRef.current.x !== 0) {
+      if (lastMousePosRef.current !== null) {
         const dx = e.clientX - lastMousePosRef.current.x;
         const dy = e.clientY - lastMousePosRef.current.y;
         mouseDistanceRef.current += Math.sqrt(dx * dx + dy * dy);
@@ -196,23 +199,24 @@ export function useInteractionTracker(options = {}) {
     const mouseMetricsTimer = setInterval(() => {
       const sessionMinutes = (Date.now() - sessionStartRef.current) / 60000;
 
-      // Emit mouse pattern if there's been movement
-      if (mouseDistanceRef.current > 100) {
+      // Emit mouse pattern if there's been movement, clicks, or scrolling
+      if (mouseDistanceRef.current > 100 || clickCountRef.current > 0 || scrollEventsRef.current.length > 0) {
         addEvent('mouse_pattern', {
           scroll_velocity: scrollEventsRef.current.length > 0
             ? Math.round(scrollEventsRef.current.length / Math.max(sessionMinutes, 0.1) * 10) / 10
             : 0,
+          clicks: clickCountRef.current,
           rapid_clicks: rapidClickCountRef.current,
           idle_seconds: Math.round((Date.now() - lastActivityRef.current) / 1000),
           session_duration_minutes: Math.round(sessionMinutes * 10) / 10,
         });
-
-        // Reset
-        mouseDistanceRef.current = 0;
-        clickCountRef.current = 0;
-        rapidClickCountRef.current = 0;
-        scrollEventsRef.current = [];
       }
+
+      // Always reset interval counters to avoid stale accumulation
+      mouseDistanceRef.current = 0;
+      clickCountRef.current = 0;
+      rapidClickCountRef.current = 0;
+      scrollEventsRef.current = [];
     }, 15_000); // Every 15 seconds
 
     // ─── Idle detection ──────────────────────────────────────
@@ -260,10 +264,15 @@ export function useInteractionTracker(options = {}) {
 
     recordActivity();
 
-    // Detect backspace
+    // Detect backspace (avoid double-counting if handleKeyDown already recorded it)
     if (textLength < prevLength) {
-      backspaceCountRef.current += (prevLength - textLength);
+      if (keydownBackspaceRef.current) {
+        keydownBackspaceRef.current = false;
+      } else {
+        backspaceCountRef.current += (prevLength - textLength);
+      }
     } else {
+      keydownBackspaceRef.current = false;
       charCountRef.current += (textLength - prevLength);
     }
 
@@ -329,6 +338,7 @@ export function useInteractionTracker(options = {}) {
 
     if (e.key === 'Backspace' || e.key === 'Delete') {
       backspaceCountRef.current++;
+      keydownBackspaceRef.current = true;
     }
   }, [enabled, recordActivity]);
 

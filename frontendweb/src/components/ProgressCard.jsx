@@ -13,7 +13,7 @@ export function ProgressCard({ dashboardData, isLoading }) {
     const completedLessons = dashboardData ? dashboardData.total_lessons_completed || 0 : 0;
     const totalAttempts = dashboardData ? dashboardData.total_quizzes_taken || 0 : 0;
     const uniqueQuizzes = dashboardData ? dashboardData.unique_quizzes_count || 0 : 0;
-    const completedVideos = 0;
+    const enrolledCourses = dashboardData ? dashboardData.total_enrolled_courses || 0 : 0;
     const overallProgress = dashboardData ? dashboardData.overall_progress || 0 : 0;
     const progressDeg = (overallProgress / 100) * 360;
 
@@ -38,8 +38,8 @@ export function ProgressCard({ dashboardData, isLoading }) {
                     <div className="mini-stat-item">
                         <div className="mini-icon o-icon"><svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"></path><path strokeLinecap="round" strokeLinejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg></div>
                         <div className="mini-details">
-                            <span className="v">{completedVideos}</span>
-                            <span className="l">Videos</span>
+                            <span className="v">{enrolledCourses}</span>
+                            <span className="l">Courses</span>
                         </div>
                     </div>
                 </div>

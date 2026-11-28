@@ -32,6 +32,18 @@ class ParentTests(TestCase):
         response = self.client.get('/api/v1/parents/children/')
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
+    def test_child_knowledge_graph_auto_creates_parent_and_enforces_link(self):
+        self.client.force_authenticate(user=self.parent_user)
+        # Unlinked student returns 403 even if ParentAccount row didn't exist before
+        forbidden = self.client.get(f'/api/v1/parents/children/{self.student_user.id}/graph/')
+        self.assertEqual(forbidden.status_code, status.HTTP_403_FORBIDDEN)
+
+        parent_acc = ParentAccount.objects.get(user=self.parent_user)
+        parent_acc.children.add(self.student_user)
+        allowed = self.client.get(f'/api/v1/parents/children/{self.student_user.id}/graph/')
+        self.assertEqual(allowed.status_code, status.HTTP_200_OK)
+        self.assertTrue(allowed.data['success'])
+
 
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext

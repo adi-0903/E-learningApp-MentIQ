@@ -260,7 +260,7 @@ Format:
             days_left = (exam - today).days
             if days_left < 1:
                 days_left = 14  # fallback
-        except:
+        except (TypeError, ValueError):
             days_left = 14
         
         subject_list = ", ".join(courses)

@@ -8,8 +8,10 @@ Provides:
   • Read-only views for Courses, Enrollments, Attendance, Quizzes, Payments,
     Announcements, and Live Classes
 """
+import logging
+
 from django.contrib.auth import get_user_model
-from django.db.models import Sum, Q
+from django.db.models import Avg, Case, Count, F, FloatField, Sum, Q, When
 from rest_framework import generics, status, filters
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -46,6 +48,7 @@ from .serializers import (
 )
 
 User = get_user_model()
+logger = logging.getLogger(__name__)
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -60,23 +63,33 @@ class AdminDashboardView(APIView):
     permission_classes = [IsAuthenticated, IsAdmin]
 
     def get(self, request):
-        total_revenue = Payment.objects.filter(
-            status='completed'
-        ).aggregate(total=Sum('amount'))['total'] or 0
+        user_stats = User.objects.aggregate(
+            total_students=Count('id', filter=Q(role='student', is_active=True)),
+            total_teachers=Count('id', filter=Q(role='teacher', is_active=True)),
+        )
+        course_stats = Course.objects.aggregate(
+            total_courses=Count('id'),
+            published_courses=Count('id', filter=Q(is_published=True)),
+        )
+        payment_stats = Payment.objects.aggregate(
+            total_payments=Count('id'),
+            total_revenue=Sum('amount', filter=Q(status='completed')),
+        )
+        total_revenue = payment_stats['total_revenue'] or 0
 
         recent_students = User.objects.filter(role='student').order_by('-created_at')[:5]
         recent_teachers = User.objects.filter(role='teacher').order_by('-created_at')[:5]
 
         data = {
-            'total_students': User.objects.filter(role='student', is_active=True).count(),
-            'total_teachers': User.objects.filter(role='teacher', is_active=True).count(),
-            'total_courses': Course.objects.count(),
-            'published_courses': Course.objects.filter(is_published=True).count(),
+            'total_students': user_stats['total_students'],
+            'total_teachers': user_stats['total_teachers'],
+            'total_courses': course_stats['total_courses'],
+            'published_courses': course_stats['published_courses'],
             'total_enrollments': Enrollment.objects.filter(is_active=True).count(),
             'total_quizzes': Quiz.objects.count(),
             'total_quiz_attempts': QuizAttempt.objects.count(),
             'total_lessons': Lesson.objects.count(),
-            'total_payments': Payment.objects.count(),
+            'total_payments': payment_stats['total_payments'],
             'total_revenue': str(total_revenue),
             'total_live_classes': LiveClass.objects.count(),
             'total_announcements': Announcement.objects.count(),
@@ -299,7 +312,7 @@ class AdminTeacherSendAnnouncementView(APIView):
                 data={'announcement_id': str(announcement.id), 'personal': True}
             )
         except Exception as e:
-            print(f"Personal announcement notification failed: {e}")
+            logger.warning("Personal announcement notification failed: %s", e)
 
         return Response({
             'success': True,
@@ -516,7 +529,7 @@ class AdminStudentSendAnnouncementView(APIView):
                 data={'announcement_id': str(announcement.id), 'personal': True}
             )
         except Exception as e:
-            print(f"Personal announcement notification failed: {e}")
+            logger.warning("Personal announcement notification failed: %s", e)
 
         return Response({
             'success': True,
@@ -541,7 +554,15 @@ class AdminCourseListView(generics.ListAPIView):
     ordering = ['-created_at']
 
     def get_queryset(self):
-        qs = Course.objects.select_related('teacher').all()
+        qs = (
+            Course.objects.select_related('teacher')
+            .annotate(
+                _student_count=Count('enrollments', filter=Q(enrollments__is_active=True), distinct=True),
+                _lesson_count=Count('lessons', filter=Q(lessons__is_deleted=False), distinct=True),
+                _quiz_count=Count('quizzes', distinct=True),
+            )
+            .all()
+        )
         is_published = self.request.query_params.get('is_published')
         if is_published is not None:
             qs = qs.filter(is_published=is_published.lower() == 'true')
@@ -559,7 +580,15 @@ class AdminCourseDetailView(generics.RetrieveAPIView):
     serializer_class = AdminCourseDetailSerializer
     permission_classes = [IsAuthenticated, IsAdmin]
     lookup_field = 'id'
-    queryset = Course.objects.select_related('teacher').all()
+    queryset = (
+        Course.objects.select_related('teacher')
+        .annotate(
+            _student_count=Count('enrollments', filter=Q(enrollments__is_active=True), distinct=True),
+            _lesson_count=Count('lessons', filter=Q(lessons__is_deleted=False), distinct=True),
+            _quiz_count=Count('quizzes', distinct=True),
+        )
+        .all()
+    )
 
     def retrieve(self, request, *args, **kwargs):
         instance = self.get_object()
@@ -635,7 +664,14 @@ class AdminAttendanceListView(generics.ListAPIView):
     ordering = ['-date', '-start_time']
 
     def get_queryset(self):
-        qs = AttendanceSession.objects.select_related('course', 'teacher').all()
+        qs = (
+            AttendanceSession.objects.select_related('course', 'teacher')
+            .annotate(
+                _total_records=Count('records', distinct=True),
+                _present_count=Count('records', filter=Q(records__is_present=True), distinct=True),
+            )
+            .all()
+        )
         course_id = self.request.query_params.get('course')
         if course_id:
             qs = qs.filter(course_id=course_id)
@@ -857,7 +893,22 @@ class AdminQuizListView(generics.ListAPIView):
     ordering = ['-created_at']
 
     def get_queryset(self):
-        qs = Quiz.objects.select_related('course').all()
+        qs = (
+            Quiz.objects.select_related('course')
+            .annotate(
+                _attempts_count=Count('attempts', distinct=True),
+                _avg_score=Avg(
+                    Case(
+                        When(
+                            attempts__total_questions__gt=0,
+                            then=F('attempts__score') * 100.0 / F('attempts__total_questions'),
+                        ),
+                        output_field=FloatField(),
+                    )
+                ),
+            )
+            .all()
+        )
         is_published = self.request.query_params.get('is_published')
         if is_published is not None:
             qs = qs.filter(is_published=is_published.lower() == 'true')
@@ -949,7 +1000,7 @@ class AdminAnnouncementCreateView(APIView):
                     data=data
                 )
         except Exception as e:
-            print(f'Admin Announcement Notification Error: {e}')
+            logger.warning("Admin Announcement Notification Error: %s", e)
 
         return Response({
             'success': True,

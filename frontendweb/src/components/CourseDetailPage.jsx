@@ -1,15 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import './NotificationsPage.css'; // Reusing premium layouts
 import api from '../api';
+import { extractList, getAvatarFallback, extractApiError } from '../utils/helpers';
 
 export function CourseDetailPage({ courseId, onBack, onTakeQuiz, onStartLesson }) {
     const [course, setCourse] = useState(null);
     const [lessons, setLessons] = useState([]);
     const [quizzes, setQuizzes] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
+    const [errorMsg, setErrorMsg] = useState('');
 
     useEffect(() => {
         const fetchDetails = async () => {
+            setIsLoading(true);
+            setErrorMsg('');
             try {
                 const [courseRes, lessonsRes, quizzesRes] = await Promise.all([
                     api.get(`courses/${courseId}/`),
@@ -21,21 +25,18 @@ export function CourseDetailPage({ courseId, onBack, onTakeQuiz, onStartLesson }
                     setCourse(courseRes.data.data);
                 }
 
-                // Handling potential differences in internal data structure
-                const lessonList = lessonsRes.data?.data?.results || lessonsRes.data?.data || lessonsRes.data?.results || [];
-                setLessons(lessonList);
-
-                const quizList = quizzesRes.data?.data?.results || quizzesRes.data?.data || quizzesRes.data?.results || [];
-                setQuizzes(quizList);
-
+                setLessons(extractList(lessonsRes));
+                setQuizzes(extractList(quizzesRes));
             } catch (err) {
                 console.error("Error fetching course details:", err);
+                setErrorMsg(extractApiError(err, 'Failed to load course details.'));
             } finally {
                 setIsLoading(false);
             }
         };
 
         if (courseId) fetchDetails();
+        else setIsLoading(false);
     }, [courseId]);
 
     if (isLoading) {
@@ -53,7 +54,7 @@ export function CourseDetailPage({ courseId, onBack, onTakeQuiz, onStartLesson }
         return (
             <div className="premium-page-wrapper slide-up">
                 <div className="empty-state">
-                    <h3>Course not found</h3>
+                    <h3>{errorMsg || 'Course not found'}</h3>
                     <button className="cyber-submit-btn" onClick={onBack}>RETURN TO DASHBOARD</button>
                 </div>
             </div>
@@ -165,7 +166,7 @@ export function CourseDetailPage({ courseId, onBack, onTakeQuiz, onStartLesson }
                     <div className="card" style={{ padding: '1.5rem', marginTop: '1.5rem', background: 'rgba(255,255,255,0.02)' }}>
                         <h4 style={{ color: 'white', marginBottom: '1rem' }}>Instructor</h4>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                            <img src={`https://ui-avatars.com/api/?name=${course.teacher_name}&background=6366f1&color=fff`} style={{ width: '40px', height: '40px', borderRadius: '50%' }} alt="Tutor" />
+                            <img src={getAvatarFallback(course.teacher_name, '6366f1')} style={{ width: '40px', height: '40px', borderRadius: '50%' }} alt="Tutor" />
                             <div>
                                 <div style={{ color: 'white', fontWeight: '600', fontSize: '0.9rem' }}>{course.teacher_name}</div>
                                 <div style={{ color: '#64748b', fontSize: '0.75rem' }}>Academic Expert</div>

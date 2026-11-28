@@ -1,39 +1,55 @@
-import React, { useState, useEffect } from 'react';
-import { ArrowLeft, Search, BookOpen, Eye, ToggleLeft, ToggleRight } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { ArrowLeft, Search, BookOpen, ToggleLeft, ToggleRight } from 'lucide-react';
 import api from '../api';
+import { PaginationBar } from '../components/PaginationBar';
+import { extractApiError, extractList, extractPaginationMeta } from '../utils/helpers';
 import './AdminUsers.css';
 
 export function AdminCourses({ onBack }) {
     const [courses, setCourses] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [errorMsg, setErrorMsg] = useState('');
     const [search, setSearch] = useState('');
+    const [page, setPage] = useState(1);
+    const [pageMeta, setPageMeta] = useState({ count: 0, hasNext: false, hasPrevious: false, totalPages: 1 });
 
-    useEffect(() => {
-        fetchCourses();
-    }, [search]);
-
-    const fetchCourses = async () => {
+    const fetchCourses = useCallback(async (signal, targetPage = page) => {
         try {
             setLoading(true);
-            const res = await api.get(`admin/courses/?search=${search}`);
-            if (res.data) {
-                const data = res.data.results || res.data.data || res.data;
-                setCourses(Array.isArray(data) ? data : []);
-            }
+            setErrorMsg('');
+            const res = await api.get(`admin/courses/?search=${encodeURIComponent(search)}&page=${targetPage}`, { signal });
+            const list = extractList(res);
+            setCourses(list);
+            setPageMeta(extractPaginationMeta(res, list.length));
         } catch (err) {
+            if (err.name === 'CanceledError' || err.code === 'ERR_CANCELED') return;
             console.error('Failed to load courses:', err);
+            setErrorMsg(extractApiError(err, 'Failed to load courses.'));
         } finally {
             setLoading(false);
         }
-    };
+    }, [search, page]);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => {
+            fetchCourses(controller.signal, page);
+        }, 250);
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+        };
+    }, [fetchCourses, page]);
 
     const handleTogglePublish = async (e, id) => {
         e.stopPropagation();
+        setErrorMsg('');
         try {
             await api.post(`admin/courses/${id}/toggle-publish/`);
-            fetchCourses();
+            fetchCourses(undefined, page);
         } catch (err) {
             console.error('Failed to toggle publish:', err);
+            setErrorMsg(extractApiError(err, 'Failed to update course publish status.'));
         }
     };
 
@@ -45,7 +61,7 @@ export function AdminCourses({ onBack }) {
                         <ArrowLeft />
                     </button>
                     <h1>All Courses</h1>
-                    <span className="admin-count-badge">{courses.length} courses</span>
+                    <span className="admin-count-badge">{pageMeta.count || courses.length} courses</span>
                 </div>
                 <div className="admin-search-bar">
                     <Search />
@@ -53,10 +69,17 @@ export function AdminCourses({ onBack }) {
                         type="text"
                         placeholder="Search courses..."
                         value={search}
-                        onChange={(e) => setSearch(e.target.value)}
+                        onChange={(e) => { setSearch(e.target.value); setPage(1); }}
                     />
                 </div>
             </div>
+
+            {errorMsg && (
+                <div className="admin-form-error" style={{ marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>{errorMsg}</span>
+                    <button type="button" className="admin-view-all-btn" onClick={() => fetchCourses(undefined, page)}>Retry</button>
+                </div>
+            )}
 
             <div className="admin-table-wrapper">
                 <table className="admin-table">
@@ -78,12 +101,12 @@ export function AdminCourses({ onBack }) {
                         {loading ? (
                             Array.from({ length: 5 }).map((_, i) => (
                                 <tr key={i}>
-                                    <td colSpan="9"><div className="admin-skeleton" style={{ height: 20, width: '100%' }} /></td>
+                                    <td colSpan="10"><div className="admin-skeleton" style={{ height: 20, width: '100%' }} /></td>
                                 </tr>
                             ))
                         ) : courses.length === 0 ? (
                             <tr>
-                                <td colSpan="9" style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-muted)' }}>
+                                <td colSpan="10" style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-muted)' }}>
                                     No courses found
                                 </td>
                             </tr>
@@ -138,6 +161,14 @@ export function AdminCourses({ onBack }) {
                         )}
                     </tbody>
                 </table>
+                <PaginationBar
+                    page={page}
+                    totalPages={pageMeta.totalPages}
+                    hasNext={pageMeta.hasNext}
+                    hasPrevious={pageMeta.hasPrevious}
+                    totalCount={pageMeta.count}
+                    onPageChange={setPage}
+                />
             </div>
         </div>
     );

@@ -1,13 +1,18 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import './Header.css';
 import api from '../api';
+import { extractList, getDefaultPortrait, getReadAnnouncementsKey } from '../utils/helpers';
 
-export function Header({ onGetStarted, userData, isLoggedIn, onOpenProfile, onOpenNotifications, currentPage, userRole }) {
+export function Header({ onGetStarted, userData, isLoggedIn, onOpenProfile, onOpenNotifications, onNavigate, currentPage, userRole }) {
     const isTeacher = userRole === 'teacher';
     const [isDropdownOpen, setIsDropdownOpen] = useState(false);
     const [announcements, setAnnouncements] = useState([]);
     const [unreadCount, setUnreadCount] = useState(0);
+    const [searchQuery, setSearchQuery] = useState('');
+    const [searchFocused, setSearchFocused] = useState(false);
     const dropdownRef = useRef(null);
+    const searchRef = useRef(null);
+    const readStorageKey = getReadAnnouncementsKey(userData);
 
     // Dynamic Title logic
     const isAdmin = userRole === 'admin';
@@ -26,6 +31,27 @@ export function Header({ onGetStarted, userData, isLoggedIn, onOpenProfile, onOp
         }
     };
 
+    const calculateUnread = useCallback((items) => {
+        let readIds = [];
+        try {
+            readIds = JSON.parse(localStorage.getItem(readStorageKey)) || [];
+        } catch (_e) {
+            readIds = [];
+        }
+        const unreadItems = items.filter(a => !readIds.includes(a.id));
+        setUnreadCount(unreadItems.length);
+    }, [readStorageKey]);
+
+    const fetchAnnouncements = useCallback(async () => {
+        try {
+            const res = await api.get('announcements/');
+            const items = extractList(res);
+            setAnnouncements(items);
+            calculateUnread(items);
+        } catch (error) {
+            console.error("Failed to fetch announcements:", error);
+        }
+    }, [calculateUnread]);
 
     useEffect(() => {
         if (isLoggedIn) {
@@ -33,12 +59,12 @@ export function Header({ onGetStarted, userData, isLoggedIn, onOpenProfile, onOp
         }
 
         const handleStorageChange = () => {
-            fetchAnnouncements(); // Re-calculate read/unread count on storage change
+            fetchAnnouncements();
         };
 
         window.addEventListener('announcementsRead', handleStorageChange);
         return () => window.removeEventListener('announcementsRead', handleStorageChange);
-    }, [isLoggedIn]);
+    }, [isLoggedIn, fetchAnnouncements]);
 
     useEffect(() => {
         // Close dropdown when clicking outside
@@ -46,37 +72,44 @@ export function Header({ onGetStarted, userData, isLoggedIn, onOpenProfile, onOp
             if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
                 setIsDropdownOpen(false);
             }
+            if (searchRef.current && !searchRef.current.contains(event.target)) {
+                setSearchFocused(false);
+            }
         }
         document.addEventListener("mousedown", handleClickOutside);
         return () => document.removeEventListener("mousedown", handleClickOutside);
     }, []);
 
-    const fetchAnnouncements = async () => {
-        try {
-            const res = await api.get('announcements/');
-            if (res.data && res.data.success) {
-                const items = Array.isArray(res.data.data) ? res.data.data : (res.data.data.results || []);
-                setAnnouncements(items);
-                calculateUnread(items);
-            } else if (res.data && res.data.results) {
-                setAnnouncements(res.data.results);
-                calculateUnread(res.data.results);
-            }
-        } catch (error) {
-            console.error("Failed to fetch announcements:", error);
-        }
-    };
+    const quickNavItems = [
+        ...(isAdmin ? [
+            { label: 'Manage Teachers', page: 'admin_teachers' },
+            { label: 'Manage Students', page: 'admin_students' },
+            { label: 'Manage Parents', page: 'admin_parents' },
+            { label: 'All Courses', page: 'admin_courses' },
+            { label: 'Enrollments', page: 'admin_enrollments' },
+            { label: 'Attendance Monitor', page: 'admin_attendance' },
+            { label: 'System Announcements', page: 'admin_announcements' },
+            { label: 'Premium & Subscriptions', page: 'admin_premium' },
+        ] : []),
+        ...(userRole !== 'parent' && !isAdmin ? [
+            { label: isTeacher ? 'My Assigned Courses' : 'My Enrolled Courses', page: 'courses' },
+            { label: 'Virtual Classroom', page: 'classroom' },
+            { label: isTeacher ? 'Student Doubts' : 'Doubts & Mentorship', page: 'doubts' },
+        ] : []),
+        ...(userRole === 'student' ? [
+            { label: 'Course Catalog (Enroll)', page: 'course_catalog' },
+            { label: 'My Badges', page: 'badges' },
+            { label: 'Leaderboard', page: 'leaderboard' },
+        ] : []),
+        ...(isTeacher ? [{ label: 'Parent Contacts', page: 'parents' }] : []),
+        ...(!isAdmin ? [{ label: 'Announcements', page: 'notifications' }] : []),
+        { label: 'My Profile & Settings', page: 'profile' },
+        ...(!isAdmin ? [{ label: 'Contact Support', page: 'contact' }] : []),
+    ];
 
-    const calculateUnread = (items) => {
-        let readIds = [];
-        try {
-            readIds = JSON.parse(localStorage.getItem('read_announcements')) || [];
-        } catch (e) {
-            readIds = [];
-        }
-        const unreadItems = items.filter(a => !readIds.includes(a.id));
-        setUnreadCount(unreadItems.length);
-    };
+    const filteredQuickNav = searchQuery.trim()
+        ? quickNavItems.filter(item => item.label.toLowerCase().includes(searchQuery.trim().toLowerCase()))
+        : [];
 
     const toggleDropdown = () => {
         setIsDropdownOpen(!isDropdownOpen);
@@ -88,9 +121,48 @@ export function Header({ onGetStarted, userData, isLoggedIn, onOpenProfile, onOp
             <h1>{getPageTitle()}</h1>
             <div className="header-right">
                 {(!currentPage || currentPage === 'dashboard') && (
-                    <div className="search-bar">
+                    <div className="search-bar" ref={searchRef} style={{ position: 'relative' }}>
                         <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
-                        <input type="text" placeholder="Start searching here..." />
+                        <input
+                            type="text"
+                            placeholder="Quick jump (courses, badges, doubts)..."
+                            value={searchQuery}
+                            onFocus={() => setSearchFocused(true)}
+                            onChange={(e) => { setSearchQuery(e.target.value); setSearchFocused(true); }}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter' && filteredQuickNav.length > 0 && onNavigate) {
+                                    onNavigate(filteredQuickNav[0].page);
+                                    setSearchQuery('');
+                                    setSearchFocused(false);
+                                }
+                            }}
+                        />
+                        {searchFocused && searchQuery.trim() && (
+                            <div className="notifications-dropdown slide-up-fast" style={{ width: '260px', top: '48px', left: 0, right: 'auto' }}>
+                                <div className="notifications-list">
+                                    {filteredQuickNav.length === 0 ? (
+                                        <div className="no-notifications" style={{ padding: '14px' }}>No matching section</div>
+                                    ) : (
+                                        filteredQuickNav.map((item) => (
+                                            <div
+                                                key={item.page}
+                                                className="notification-item"
+                                                style={{ padding: '10px 16px' }}
+                                                onClick={() => {
+                                                    if (onNavigate) onNavigate(item.page);
+                                                    setSearchQuery('');
+                                                    setSearchFocused(false);
+                                                }}
+                                            >
+                                                <div className="notif-content">
+                                                    <h4 style={{ fontSize: '0.88rem' }}>{item.label}</h4>
+                                                </div>
+                                            </div>
+                                        ))
+                                    )}
+                                </div>
+                            </div>
+                        )}
                     </div>
                 )}
 
@@ -108,8 +180,15 @@ export function Header({ onGetStarted, userData, isLoggedIn, onOpenProfile, onOp
                                     {announcements.length === 0 ? (
                                         <div className="no-notifications">You're all caught up!</div>
                                     ) : (
-                                        announcements.slice(0, 4).map((ann, idx) => (
-                                            <div key={idx} className="notification-item">
+                                    announcements.slice(0, 4).map((ann, idx) => (
+                                        <div
+                                            key={ann.id || idx}
+                                            className="notification-item"
+                                            onClick={() => {
+                                                setIsDropdownOpen(false);
+                                                if (onOpenNotifications) onOpenNotifications();
+                                            }}
+                                        >
                                                 <div className="notif-icon-wrapper">
                                                     <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path d="M11 5.882V19.24a1.76 1.76 0 01-3.417.592l-2.147-6.15M18 13a3 3 0 100-6M5.436 13.683A4.001 4.001 0 017 6h1.832c4.1 0 7.625-1.234 9.168-3v14c-1.543-1.766-5.067-3-9.168-3H7a3.988 3.988 0 01-1.564-.317z"></path></svg>
                                                 </div>
@@ -151,13 +230,9 @@ export function Header({ onGetStarted, userData, isLoggedIn, onOpenProfile, onOp
                             </div>
                         </div>
                         <img
-                            src={userData?.profile_avatar || userData?.profile_image || (function() {
-                                const firstName = userData?.name ? userData.name.split(' ')[0] : 'User';
-                                const lowerName = firstName.toLowerCase();
-                                const isFemale = lowerName.endsWith('a') || lowerName.endsWith('i') || lowerName.endsWith('e') || lowerName.endsWith('y');
-                                return isFemale ? "/premium_student_portrait_female.png" : "/premium_student_portrait.png";
-                            })()}
+                            src={userData?.profile_avatar || userData?.profile_image_url || userData?.profile_image || getDefaultPortrait(userData?.name)}
                             alt="Profile"
+                            onError={(e) => { e.currentTarget.src = getDefaultPortrait(userData?.name); }}
                             style={{ width: '40px', height: '40px', borderRadius: '50%', objectFit: 'cover', border: '2px solid rgba(255,255,255,0.1)', backgroundColor: '#6b21a8' }}
                         />
                     </div>

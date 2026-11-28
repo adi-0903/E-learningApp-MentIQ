@@ -1,12 +1,15 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Plus } from 'lucide-react';
 import './MyCoursesPage.css';
 import api from '../api';
+import { extractList, extractApiError } from '../utils/helpers';
 
-export function MyCoursesPage({ onBack, onSelectCourse, userRole, onBrowseCourses }) {
+export function MyCoursesPage({ onSelectCourse, userRole, onBrowseCourses }) {
     const isTeacher = userRole === 'teacher';
     const [courses, setCourses] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
+    const [errorMsg, setErrorMsg] = useState('');
+    const [modalError, setModalError] = useState('');
 
     // Create Course Modal State
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -25,28 +28,29 @@ export function MyCoursesPage({ onBack, onSelectCourse, userRole, onBrowseCourse
         grade_level: ''
     });
 
-    const fetchCourses = async () => {
+    const fetchCourses = useCallback(async () => {
         setIsLoading(true);
+        setErrorMsg('');
         try {
             const endpoint = isTeacher ? 'teachers/courses/' : 'students/courses/';
             const res = await api.get(endpoint);
-            if (res.data && res.data.success) {
-                setCourses(res.data.data);
-            }
+            setCourses(extractList(res));
         } catch (err) {
             console.error("Error fetching courses:", err);
+            setErrorMsg(extractApiError(err, 'Failed to load courses.'));
         } finally {
             setIsLoading(false);
         }
-    };
+    }, [isTeacher]);
 
     useEffect(() => {
         fetchCourses();
-    }, [isTeacher]);
+    }, [fetchCourses]);
 
     const handleCreateCourse = async (e) => {
         e.preventDefault();
         setIsCreating(true);
+        setModalError('');
         try {
             const res = await api.post('courses/', formData);
             if (res.data && res.data.success) {
@@ -56,7 +60,7 @@ export function MyCoursesPage({ onBack, onSelectCourse, userRole, onBrowseCourse
             }
         } catch (err) {
             console.error("Error creating course:", err);
-            alert("Failed to create course. Please try again.");
+            setModalError(extractApiError(err, 'Failed to create course. Please try again.'));
         } finally {
             setIsCreating(false);
         }
@@ -65,6 +69,7 @@ export function MyCoursesPage({ onBack, onSelectCourse, userRole, onBrowseCourse
     const handleUpdateCourse = async (e) => {
         e.preventDefault();
         setIsCreating(true);
+        setModalError('');
         try {
             const res = await api.put(`courses/${selectedCourseId}/`, formData);
             if (res.data && res.data.success) {
@@ -74,7 +79,7 @@ export function MyCoursesPage({ onBack, onSelectCourse, userRole, onBrowseCourse
             }
         } catch (err) {
             console.error("Error updating course:", err);
-            alert("Failed to update course.");
+            setModalError(extractApiError(err, 'Failed to update course.'));
         } finally {
             setIsCreating(false);
         }
@@ -93,6 +98,7 @@ export function MyCoursesPage({ onBack, onSelectCourse, userRole, onBrowseCourse
             grade_level: ''
         });
         setSelectedCourseId(null);
+        setModalError('');
     };
 
     const openEditModal = (course) => {
@@ -130,6 +136,12 @@ export function MyCoursesPage({ onBack, onSelectCourse, userRole, onBrowseCourse
                     </button>
                 )}
             </div>
+
+            {errorMsg && (
+                <div style={{ marginBottom: '1rem', padding: '0.85rem 1.2rem', borderRadius: '12px', background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.35)', color: '#fca5a5' }}>
+                    {errorMsg}
+                </div>
+            )}
 
             {isLoading ? (
                 <div className="course-loading">
@@ -170,14 +182,12 @@ export function MyCoursesPage({ onBack, onSelectCourse, userRole, onBrowseCourse
                         <div key={course.id} className="enrolled-card" onClick={() => onSelectCourse(course.id)}>
                             <div className="enrolled-banner">
                                 <img
-                                    src={course.thumbnail || `https://picsum.photos/seed/${course.id || 'default'}/600/400`}
+                                    src={course.cover_image_url || course.cover_image || course.thumbnail || `https://picsum.photos/seed/${course.id || 'default'}/600/400`}
                                     alt={course.title}
                                 />
                                 <div className="enrolled-overlay"></div>
                                 <div className="enrolled-badge">
-                                    {course.grade_level 
-                                        ? `Grade ${course.grade_level}` 
-                                        : `Grade ${9 + ((course.title?.length || 0) % 3)}`}
+                                    {course.grade_level ? `Grade ${course.grade_level}` : 'All Grades'}
                                 </div>
                             </div>
 
@@ -194,10 +204,10 @@ export function MyCoursesPage({ onBack, onSelectCourse, userRole, onBrowseCourse
                                 <div className="enrolled-progress-area">
                                     <div className="progress-header">
                                         <span>Course Progress</span>
-                                        <span>{course.progress || '0%'}</span>
+                                        <span>{course.progress_percentage !== undefined ? `${Math.round(course.progress_percentage)}%` : (course.progress || '0%')}</span>
                                     </div>
                                     <div className="progress-track">
-                                        <div className="progress-fill" style={{ width: course.progress || '0%' }}></div>
+                                        <div className="progress-fill" style={{ width: course.progress_percentage !== undefined ? `${Math.min(100, Math.round(course.progress_percentage))}%` : (course.progress || '0%') }}></div>
                                     </div>
                                 </div>
 
@@ -241,6 +251,11 @@ export function MyCoursesPage({ onBack, onSelectCourse, userRole, onBrowseCourse
                         </div>
 
                         <form onSubmit={isEditModalOpen ? handleUpdateCourse : handleCreateCourse} className="modal-form">
+                            {modalError && (
+                                <div style={{ marginBottom: '1rem', padding: '0.75rem', borderRadius: '10px', background: 'rgba(239, 68, 68, 0.12)', color: '#fca5a5', fontSize: '0.85rem' }}>
+                                    {modalError}
+                                </div>
+                            )}
                             <div className="premium-input-group">
                                 <label className="input-label">Course Title</label>
                                 <input

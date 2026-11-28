@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { BrainCircuit, Clock3, GitBranch, HelpCircle, Layers, RefreshCw } from 'lucide-react';
 import './KnowledgeGraphCard.css';
-import api from '../api';
+import api, { parentAPI } from '../api';
 
 const LEVEL_ORDER = {
     beginner: 1,
@@ -266,16 +266,15 @@ export function KnowledgeGraphCard({ isLoading, studentId, userRole }) {
             }
 
             try {
-                const endpoint = userRole === 'parent' && studentId 
-                    ? `parents/children/${studentId}/graph/` 
-                    : 'students/knowledge-graph/';
-                const res = await api.get(endpoint);
-                if (!res.data?.success || !res.data?.data) {
+                const payload = userRole === 'parent' && studentId
+                    ? await parentAPI.getChildGraph(studentId)
+                    : (await api.get('students/knowledge-graph/')).data;
+                if (!payload?.success || !payload?.data) {
                     throw new Error('Invalid response payload');
                 }
 
                 if (!isMounted) return;
-                setGraphData(res.data.data);
+                setGraphData(payload.data);
                 setNotice('');
                 setError('');
                 return;
@@ -312,7 +311,10 @@ export function KnowledgeGraphCard({ isLoading, studentId, userRole }) {
         };
 
         fetchKnowledgeGraph(true);
-        const refreshInterval = setInterval(() => fetchKnowledgeGraph(false), 60000);
+        const refreshInterval = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            fetchKnowledgeGraph(false);
+        }, 60000);
 
         return () => {
             isMounted = false;

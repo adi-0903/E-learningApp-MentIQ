@@ -73,6 +73,11 @@ class QuizDetailSerializer(serializers.ModelSerializer):
         ]
 
 
+class QuizTeacherDetailSerializer(QuizDetailSerializer):
+    """Full quiz including correct answers & explanations for the owning teacher/admin."""
+    questions = QuizQuestionWithAnswerSerializer(many=True, read_only=True)
+
+
 class QuizQuestionInlineSerializer(serializers.ModelSerializer):
     """Question serializer for nested creation inside a quiz (no quiz FK needed)."""
     class Meta:
@@ -96,9 +101,9 @@ class QuizCreateSerializer(serializers.ModelSerializer):
         ]
 
     def validate(self, attrs):
-        course = attrs.get('course')
+        course = attrs.get('course') or getattr(self.instance, 'course', None)
         request = self.context.get('request')
-        if request and course.teacher != request.user:
+        if request and course and course.teacher != request.user:
             raise serializers.ValidationError('You can only add quizzes to your own courses.')
         return attrs
 

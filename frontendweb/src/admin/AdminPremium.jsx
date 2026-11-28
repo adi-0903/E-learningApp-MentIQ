@@ -5,6 +5,7 @@ import {
     RefreshCw, ChevronRight, Mail, Phone
 } from 'lucide-react';
 import api from '../api';
+import { extractApiError } from '../utils/helpers';
 import './AdminPremium.css';
 
 const FEATURE_ICONS = {
@@ -53,6 +54,7 @@ export function AdminPremium() {
             }
         } catch (err) {
             console.error('Failed to fetch plans', err);
+            setMessage({ type: 'error', text: extractApiError(err, 'Failed to load premium plans. Please try again.') });
         } finally {
             setLoading(false);
         }
@@ -76,7 +78,7 @@ export function AdminPremium() {
         } catch (err) {
             setMessage({
                 type: 'error',
-                text: err.response?.data?.message || 'Failed to process subscription'
+                text: extractApiError(err, 'Failed to process subscription.')
             });
         } finally {
             setProcessingPlan(null);

@@ -1,24 +1,63 @@
 import React, { useState, useEffect } from 'react';
-import { ChevronLeft, ChevronRight, ArrowLeft, Edit3, Save, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ArrowLeft, Edit3, Save, X, ExternalLink } from 'lucide-react';
 import api from '../api';
+import { isSafeHttpUrl, extractApiError } from '../utils/helpers';
+import { useInteractionTracker } from '../hooks/useInteractionTracker';
 import './LessonViewPage.css';
+
+function getVideoEmbedInfo(rawUrl) {
+    if (!isSafeHttpUrl(rawUrl)) return null;
+    try {
+        const parsed = new URL(rawUrl);
+        const host = parsed.hostname.replace(/^www\./, '');
+        if (host === 'youtube.com' || host === 'm.youtube.com') {
+            const vid = parsed.searchParams.get('v');
+            if (vid) return { type: 'iframe', src: `https://www.youtube.com/embed/${encodeURIComponent(vid)}` };
+            if (parsed.pathname.startsWith('/embed/')) return { type: 'iframe', src: rawUrl };
+        }
+        if (host === 'youtu.be') {
+            const vid = parsed.pathname.slice(1).split('/')[0];
+            if (vid) return { type: 'iframe', src: `https://www.youtube.com/embed/${encodeURIComponent(vid)}` };
+        }
+        if (host === 'vimeo.com') {
+            const vid = parsed.pathname.slice(1).split('/')[0];
+            if (vid) return { type: 'iframe', src: `https://player.vimeo.com/video/${encodeURIComponent(vid)}` };
+        }
+        if (/\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(parsed.pathname)) {
+            return { type: 'video', src: rawUrl };
+        }
+        return { type: 'link', src: rawUrl };
+    } catch {
+        return null;
+    }
+}
 
 export function LessonViewPage({ lesson, onBack, onNext, onPrev, hasNext, hasPrev, userRole }) {
     const [isEditing, setIsEditing] = useState(false);
     const [currentLesson, setCurrentLesson] = useState(lesson);
     const [editForm, setEditForm] = useState({ title: '', content: '' });
     const [isSaving, setIsSaving] = useState(false);
+    const [saveError, setSaveError] = useState('');
+
+    useInteractionTracker({
+        screen: 'lesson_view',
+        lessonId: currentLesson?.id || '',
+        courseId: currentLesson?.course || '',
+        enabled: userRole === 'student' && Boolean(currentLesson?.id),
+    });
 
     useEffect(() => {
-        // Fetch full lesson detail if content is missing (common in list view results)
+        setCurrentLesson(lesson);
+        setIsEditing(false);
+        setSaveError('');
         const fetchFullLesson = async () => {
             try {
                 const res = await api.get(`lessons/${lesson.id}/`);
                 if (res.data?.success) {
                     setCurrentLesson(res.data.data);
                     setEditForm({
-                        title: res.data.data.title,
-                        content: res.data.data.content
+                        title: res.data.data.title || '',
+                        content: res.data.data.content || ''
                     });
                 }
             } catch (err) {
@@ -36,6 +75,7 @@ export function LessonViewPage({ lesson, onBack, onNext, onPrev, hasNext, hasPre
 
     const handleSave = async () => {
         setIsSaving(true);
+        setSaveError('');
         try {
             const res = await api.put(`lessons/${currentLesson.id}/`, editForm);
             if (res.data?.success) {
@@ -44,11 +84,13 @@ export function LessonViewPage({ lesson, onBack, onNext, onPrev, hasNext, hasPre
             }
         } catch (err) {
             console.error("Failed to update lesson:", err);
-            alert("Failed to save changes. Please try again.");
+            setSaveError(extractApiError(err, 'Failed to save changes. Please try again.'));
         } finally {
             setIsSaving(false);
         }
     };
+
+    const videoInfo = getVideoEmbedInfo(currentLesson.video_url);
 
     const contentParagraphs = (currentLesson.content || "No content available for this lesson.")
         .split('\n')
@@ -124,6 +166,42 @@ export function LessonViewPage({ lesson, onBack, onNext, onPrev, hasNext, hasPre
                         <header className="lesson-header">
                             <h1 className="lesson-editorial-title">{currentLesson.title}</h1>
                         </header>
+
+                        {saveError && (
+                            <div style={{ marginBottom: '1rem', padding: '0.75rem 1rem', borderRadius: '10px', background: 'rgba(239, 68, 68, 0.12)', color: '#fca5a5' }}>
+                                {saveError}
+                            </div>
+                        )}
+
+                        {videoInfo && (
+                            <div style={{ marginBottom: '2rem', borderRadius: '16px', overflow: 'hidden', border: '1px solid rgba(255,255,255,0.08)', background: 'rgba(0,0,0,0.35)' }}>
+                                {videoInfo.type === 'iframe' && (
+                                    <iframe
+                                        src={videoInfo.src}
+                                        title={currentLesson.title}
+                                        style={{ width: '100%', aspectRatio: '16 / 9', border: 'none', display: 'block' }}
+                                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                                        allowFullScreen
+                                    />
+                                )}
+                                {videoInfo.type === 'video' && (
+                                    <video src={videoInfo.src} controls style={{ width: '100%', maxHeight: '480px', display: 'block' }} />
+                                )}
+                                {videoInfo.type === 'link' && (
+                                    <div style={{ padding: '1.25rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem' }}>
+                                        <span style={{ color: '#cbd5e1', fontSize: '0.95rem' }}>Video Lecture Resource</span>
+                                        <a
+                                            href={videoInfo.src}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#a5b4fc', fontWeight: 600, textDecoration: 'none' }}
+                                        >
+                                            Open Video <ExternalLink size={16} />
+                                        </a>
+                                    </div>
+                                )}
+                            </div>
+                        )}
 
                         <article className="lesson-content-body">
                             {contentParagraphs.map((paragraph, i) => (

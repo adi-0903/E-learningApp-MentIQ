@@ -1,11 +1,14 @@
 """
 Enrollment views - Enroll, unenroll, check status.
 """
+import logging
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+logger = logging.getLogger(__name__)
 
 from apps.core.permissions import IsStudent
 from apps.courses.models import Course
@@ -34,6 +37,23 @@ class EnrollView(APIView):
                 {'success': False, 'error': {'message': 'Course not found.'}},
                 status=status.HTTP_404_NOT_FOUND,
             )
+
+        # Require verified payment before enrolling in paid courses
+        if not course.is_free and course.price > 0:
+            from apps.payments.models import Payment
+            has_paid = Payment.objects.filter(
+                student=request.user,
+                course=course,
+                status='completed',
+            ).exists()
+            if not has_paid:
+                return Response(
+                    {
+                        'success': False,
+                        'error': {'message': 'Payment is required to enroll in this paid course.'},
+                    },
+                    status=status.HTTP_402_PAYMENT_REQUIRED,
+                )
 
         # Check if already enrolled
         enrollment, created = Enrollment.objects.get_or_create(
@@ -73,7 +93,7 @@ class EnrollView(APIView):
                 data={'course_id': str(course.id)}
             )
         except Exception as e:
-            print(f"Enrollment Notification Failure: {e}")
+            logger.warning("Enrollment Notification Failure: %s", e)
 
         return Response({
             'success': True,

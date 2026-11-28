@@ -125,3 +125,26 @@ class TeacherStudentsViewsTests(TestCase):
         self.assertEqual(data['total_students'], 1)
         self.assertEqual(data['active_courses'], 1)
         self.assertEqual(data['pending_doubts'], 1)
+
+    def test_booking_update_accepts_uuid_pk(self):
+        from datetime import date, time
+        from apps.live_classes.models import SessionBooking
+
+        booking = SessionBooking.objects.create(
+            student=self.student,
+            teacher=self.teacher,
+            date=date.today(),
+            time=time(14, 0),
+            topic='Revision session',
+            status=SessionBooking.StatusChoices.PENDING,
+        )
+
+        self.client.force_authenticate(user=self.teacher)
+        res = self.client.patch(
+            f'/api/v1/teachers/bookings/{booking.id}/',
+            {'status': 'confirmed'},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, SessionBooking.StatusChoices.CONFIRMED)

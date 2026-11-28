@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import ReactDOM from 'react-dom';
-import { Megaphone, Send, Users, GraduationCap, BookOpen, Search, Pin, AlertTriangle, ChevronDown, X, Clock, Shield } from 'lucide-react';
+import { Megaphone, Send, Users, GraduationCap, BookOpen, Search, Pin, X, Clock, Shield } from 'lucide-react';
 import api from '../api';
+import { extractApiError } from '../utils/helpers';
 import './AdminUsers.css';
 
-export function AdminAnnouncements({ onBack }) {
+export function AdminAnnouncements() {
     const [announcements, setAnnouncements] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState('');
     const [showModal, setShowModal] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
     const [filterAudience, setFilterAudience] = useState('all');
@@ -28,11 +30,13 @@ export function AdminAnnouncements({ onBack }) {
     const fetchAnnouncements = async () => {
         try {
             setLoading(true);
+            setLoadError('');
             const res = await api.get('admin/announcements/');
             const data = res.data?.data || res.data?.results || res.data || [];
             setAnnouncements(Array.isArray(data) ? data : []);
         } catch (err) {
             console.error('Failed to fetch announcements', err);
+            setLoadError(extractApiError(err, 'Failed to load announcements.'));
         } finally {
             setLoading(false);
         }
@@ -68,10 +72,7 @@ export function AdminAnnouncements({ onBack }) {
                 }, 1500);
             }
         } catch (err) {
-            const msg = err.response?.data
-                ? JSON.stringify(err.response.data)
-                : 'Failed to send announcement.';
-            setErrorMsg(msg);
+            setErrorMsg(extractApiError(err, 'Failed to send announcement.'));
         } finally {
             setSending(false);
         }
@@ -126,6 +127,12 @@ export function AdminAnnouncements({ onBack }) {
             </div>
 
             {/* Filters */}
+            {loadError && (
+                <div className="admin-form-error" style={{ marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>{loadError}</span>
+                    <button type="button" className="admin-view-all-btn" onClick={fetchAnnouncements}>Retry</button>
+                </div>
+            )}
             <div className="admin-filters-row">
                 <div className="admin-search-box">
                     <Search size={16} />

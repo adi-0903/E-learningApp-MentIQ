@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import './ProfilePage.css';
 import '../components/CardLayouts.css';
 import api from '../api';
+import { extractApiError, extractList, getDefaultPortrait } from '../utils/helpers';
 
 const AVATARS = [
     'https://api.dicebear.com/7.x/notionists-neutral/png?seed=Mentor1',
@@ -36,7 +37,7 @@ const AVATARS = [
     'https://api.dicebear.com/7.x/notionists-neutral/png?seed=Mentor30',
 ];
 
-export function ProfilePage({ userData, onBackToDashboard, onLogout, onUpdateProfile }) {
+export function ProfilePage({ userData, onLogout, onUpdateProfile }) {
     const [isEditing, setIsEditing] = useState(false);
     const [name, setName] = useState(userData?.name || '');
     const [bio, setBio] = useState(userData?.bio || '');
@@ -48,6 +49,8 @@ export function ProfilePage({ userData, onBackToDashboard, onLogout, onUpdatePro
     const [uploadingImage, setUploadingImage] = useState(false);
     const [stats, setStats] = useState({ courses: 0, completed: 0, avg_score: 0 });
 
+    const [profileSaveMsg, setProfileSaveMsg] = useState({ type: '', text: '' });
+
     const [securityModalVisible, setSecurityModalVisible] = useState(false);
     const [passwordData, setPasswordData] = useState({ old_password: '', new_password: '', confirm_password: '' });
     const [passwordLoading, setPasswordLoading] = useState(false);
@@ -55,7 +58,13 @@ export function ProfilePage({ userData, onBackToDashboard, onLogout, onUpdatePro
     const [passwordSuccess, setPasswordSuccess] = useState('');
 
     const [notificationsModalVisible, setNotificationsModalVisible] = useState(false);
-    const [notificationSettings, setNotificationSettings] = useState({ email: true, push: true, sms: false });
+    const [notificationSettings, setNotificationSettings] = useState({
+        email_notifications: true,
+        announcements: true,
+        quizzes: true,
+    });
+    const [notificationSaving, setNotificationSaving] = useState(false);
+    const [notificationError, setNotificationError] = useState('');
     const [notificationSuccess, setNotificationSuccess] = useState('');
 
     const handlePasswordChange = async (e) => {
@@ -72,9 +81,10 @@ export function ProfilePage({ userData, onBackToDashboard, onLogout, onUpdatePro
         }
         setPasswordLoading(true);
         try {
-            const res = await api.post('users/change-password/', {
+            const res = await api.post('auth/change-password/', {
                 old_password: passwordData.old_password,
-                new_password: passwordData.new_password
+                new_password: passwordData.new_password,
+                new_password_confirm: passwordData.confirm_password,
             });
             if (res.data && res.data.success) {
                 setPasswordSuccess('Password changed successfully!');
@@ -85,30 +95,68 @@ export function ProfilePage({ userData, onBackToDashboard, onLogout, onUpdatePro
                 }, 1500);
             }
         } catch (err) {
-            setPasswordError(err.response?.data?.message || err.response?.data?.error || 'Failed to change password. Make sure old password is correct.');
+            setPasswordError(extractApiError(err, 'Failed to change password. Make sure current password is correct.'));
         } finally {
             setPasswordLoading(false);
         }
     };
 
-    const handleSaveNotifications = () => {
-        setNotificationSuccess('Notification preferences saved!');
-        setTimeout(() => {
-            setNotificationSuccess('');
-            setNotificationsModalVisible(false);
-        }, 1500);
+    const openNotificationsModal = async () => {
+        setNotificationError('');
+        setNotificationSuccess('');
+        setNotificationsModalVisible(true);
+        try {
+            const res = await api.get('notifications/settings/');
+            const settingsData = res.data?.data || res.data;
+            if (settingsData && typeof settingsData === 'object') {
+                setNotificationSettings(prev => ({
+                    email_notifications: settingsData.email_notifications ?? prev.email_notifications,
+                    announcements: settingsData.announcements ?? prev.announcements,
+                    quizzes: settingsData.quizzes ?? prev.quizzes,
+                }));
+            }
+        } catch (err) {
+            console.error('Failed to load notification settings:', err);
+        }
+    };
+
+    const handleSaveNotifications = async () => {
+        setNotificationSaving(true);
+        setNotificationError('');
+        setNotificationSuccess('');
+        try {
+            await api.put('notifications/settings/', notificationSettings);
+            setNotificationSuccess('Notification preferences saved!');
+            setTimeout(() => {
+                setNotificationSuccess('');
+                setNotificationsModalVisible(false);
+            }, 1200);
+        } catch (err) {
+            setNotificationError(extractApiError(err, 'Failed to save notification preferences.'));
+        } finally {
+            setNotificationSaving(false);
+        }
     };
 
     React.useEffect(() => {
         const fetchStats = async () => {
             try {
                 if (userData?.role === 'parent') {
-                    const res = await api.get('parents/my-children/');
-                    if (res.data) {
+                    const res = await api.get('parents/children/');
+                    const children = extractList(res);
+                    setStats({
+                        courses: children.length,
+                        completed: 0,
+                        avg_score: 0,
+                    });
+                } else if (userData?.role === 'teacher') {
+                    const res = await api.get('teachers/dashboard-stats/');
+                    if (res.data && res.data.success) {
+                        const data = res.data.data;
                         setStats({
-                            courses: res.data.length || 0,
-                            completed: 0, // Not applicable for parents directly
-                            avg_score: 0
+                            courses: data.active_courses || 0,
+                            completed: data.total_students || 0,
+                            avg_score: data.avg_attendance || 0,
                         });
                     }
                 } else {
@@ -143,6 +191,7 @@ export function ProfilePage({ userData, onBackToDashboard, onLogout, onUpdatePro
 
     const handleAvatarSelect = async (avatarUrl) => {
         setUploadingImage(true);
+        setProfileSaveMsg({ type: '', text: '' });
         try {
             const res = await api.patch('auth/profile/', {
                 profile_avatar: avatarUrl
@@ -152,9 +201,11 @@ export function ProfilePage({ userData, onBackToDashboard, onLogout, onUpdatePro
                 setProfileAvatar(avatarUrl);
                 onUpdateProfile(res.data.data);
                 setAvatarModalVisible(false);
+                setProfileSaveMsg({ type: 'success', text: 'Avatar updated successfully.' });
             }
         } catch (error) {
             console.error('Failed to update avatar', error);
+            setProfileSaveMsg({ type: 'error', text: extractApiError(error, 'Failed to update avatar.') });
         } finally {
             setUploadingImage(false);
         }
@@ -162,12 +213,12 @@ export function ProfilePage({ userData, onBackToDashboard, onLogout, onUpdatePro
 
     const handleSave = async () => {
         setLoading(true);
+        setProfileSaveMsg({ type: '', text: '' });
         try {
             const payload = {
                 name,
                 bio,
                 phone_number: phone,
-                grade_level: gradeLevel
             };
             if (profileAvatar) payload.profile_avatar = profileAvatar;
 
@@ -176,9 +227,11 @@ export function ProfilePage({ userData, onBackToDashboard, onLogout, onUpdatePro
             if (res.data && res.data.success) {
                 onUpdateProfile(res.data.data);
                 setIsEditing(false);
+                setProfileSaveMsg({ type: 'success', text: 'Profile updated successfully.' });
             }
         } catch (error) {
             console.error('Failed to update profile', error);
+            setProfileSaveMsg({ type: 'error', text: extractApiError(error, 'Failed to update profile.') });
         } finally {
             setLoading(false);
         }
@@ -188,11 +241,7 @@ export function ProfilePage({ userData, onBackToDashboard, onLogout, onUpdatePro
     const isParent = userData?.role === 'parent';
     const isTeacher = userData?.role === 'teacher';
 
-    // Smart heuristic based on common name endings to assign default gender avatar
-    const firstName = userData?.name ? userData.name.split(' ')[0] : (isParent ? 'Parent' : 'Student');
-    const lowerName = firstName.toLowerCase();
-    const isFemale = lowerName.endsWith('a') || lowerName.endsWith('i') || lowerName.endsWith('e') || lowerName.endsWith('y');
-    const defaultAvatarUrl = isFemale ? "/premium_student_portrait_female.png" : "/premium_student_portrait.png";
+    const defaultAvatarUrl = getDefaultPortrait(userData?.name, isParent ? 'Parent' : isTeacher ? 'Instructor' : 'Student');
     const currentAvatar = profileAvatar || defaultAvatarUrl;
 
     return (
@@ -265,11 +314,11 @@ export function ProfilePage({ userData, onBackToDashboard, onLogout, onUpdatePro
                             <>
                                 <div className="stat-box">
                                     <h4>{stats.completed}</h4>
-                                    <span>Completed</span>
+                                    <span>{isTeacher ? 'Students' : 'Completed'}</span>
                                 </div>
                                 <div className="stat-box">
                                     <h4>{stats.avg_score}%</h4>
-                                    <span>Avg %</span>
+                                    <span>{isTeacher ? 'Attendance' : 'Avg %'}</span>
                                 </div>
                             </>
                         )}
@@ -294,6 +343,11 @@ export function ProfilePage({ userData, onBackToDashboard, onLogout, onUpdatePro
                             </button>
                         </div>
 
+                        {profileSaveMsg.text && (
+                            <div style={{ marginBottom: '0.85rem', padding: '0.6rem 0.9rem', borderRadius: '8px', fontSize: '0.85rem', background: profileSaveMsg.type === 'error' ? 'rgba(239, 68, 68, 0.12)' : 'rgba(16, 185, 129, 0.12)', color: profileSaveMsg.type === 'error' ? '#fca5a5' : '#6ee7b7' }}>
+                                {profileSaveMsg.text}
+                            </div>
+                        )}
                         {isEditing ? (
                             <div className="edit-form-smooth">
                                 <div className="input-group">
@@ -313,11 +367,11 @@ export function ProfilePage({ userData, onBackToDashboard, onLogout, onUpdatePro
                                         <label>Grade Level / Class</label>
                                         <input 
                                             type="text" 
-                                            value={gradeLevel} 
-                                            onChange={(e) => setGradeLevel(e.target.value)} 
-                                            placeholder="e.g. 10th Class" 
+                                            value={gradeLevel || 'Not Assigned'} 
+                                            readOnly
+                                            disabled
                                         />
-                                        <p style={{ fontSize: '0.7rem', color: '#6b7280', marginTop: '4px' }}>Note: Changing this will update your course catalog visibility.</p>
+                                        <p style={{ fontSize: '0.7rem', color: '#6b7280', marginTop: '4px' }}>Grade level is managed by your school administrator.</p>
                                     </div>
                                 )}
 
@@ -337,7 +391,7 @@ export function ProfilePage({ userData, onBackToDashboard, onLogout, onUpdatePro
                     <div className="card app-settings-card">
                         <h3>Preferences & Security</h3>
                         <div className="settings-list">
-                            <div className="setting-tile hover-effect" onClick={() => setNotificationsModalVisible(true)} style={{ cursor: 'pointer' }}>
+                            <div className="setting-tile hover-effect" onClick={openNotificationsModal} style={{ cursor: 'pointer' }}>
                                 <div className="setting-icon bg-purple"><svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"></path></svg></div>
                                 <div className="setting-text">
                                     <h4>Notifications</h4>
@@ -472,6 +526,7 @@ export function ProfilePage({ userData, onBackToDashboard, onLogout, onUpdatePro
                         </div>
                         <p className="modal-subtitle">Manage how you receive alerts and updates.</p>
 
+                        {notificationError && <div className="auth-error" style={{ marginBottom: '1rem', color: '#ef4444', fontSize: '0.875rem', background: 'rgba(239, 68, 68, 0.1)', padding: '0.5rem', borderRadius: '8px' }}>{notificationError}</div>}
                         {notificationSuccess && <div className="auth-success" style={{ marginBottom: '1rem', color: '#10b981', fontSize: '0.875rem', background: 'rgba(16, 185, 129, 0.1)', padding: '0.5rem', borderRadius: '8px' }}>{notificationSuccess}</div>}
 
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.2rem', marginTop: '1rem' }}>
@@ -481,33 +536,33 @@ export function ProfilePage({ userData, onBackToDashboard, onLogout, onUpdatePro
                                     <p style={{ color: '#94a3b8', fontSize: '0.8rem', margin: '4px 0 0 0' }}>Get updates directly in your inbox</p>
                                 </div>
                                 <label className="custom-switch">
-                                    <input type="checkbox" checked={notificationSettings.email} onChange={e => setNotificationSettings({...notificationSettings, email: e.target.checked})} />
+                                    <input type="checkbox" checked={notificationSettings.email_notifications} onChange={e => setNotificationSettings({...notificationSettings, email_notifications: e.target.checked})} />
                                     <span className="slider round"></span>
                                 </label>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                 <div>
-                                    <h5 style={{ color: 'white', margin: 0, fontSize: '0.95rem' }}>Push Notifications</h5>
-                                    <p style={{ color: '#94a3b8', fontSize: '0.8rem', margin: '4px 0 0 0' }}>Get alerts on this device</p>
+                                    <h5 style={{ color: 'white', margin: 0, fontSize: '0.95rem' }}>Announcements</h5>
+                                    <p style={{ color: '#94a3b8', fontSize: '0.8rem', margin: '4px 0 0 0' }}>Course and platform bulletins</p>
                                 </div>
                                 <label className="custom-switch">
-                                    <input type="checkbox" checked={notificationSettings.push} onChange={e => setNotificationSettings({...notificationSettings, push: e.target.checked})} />
+                                    <input type="checkbox" checked={notificationSettings.announcements} onChange={e => setNotificationSettings({...notificationSettings, announcements: e.target.checked})} />
                                     <span className="slider round"></span>
                                 </label>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                 <div>
-                                    <h5 style={{ color: 'white', margin: 0, fontSize: '0.95rem' }}>SMS Alerts</h5>
-                                    <p style={{ color: '#94a3b8', fontSize: '0.8rem', margin: '4px 0 0 0' }}>Critical updates via text</p>
+                                    <h5 style={{ color: 'white', margin: 0, fontSize: '0.95rem' }}>Quiz Updates</h5>
+                                    <p style={{ color: '#94a3b8', fontSize: '0.8rem', margin: '4px 0 0 0' }}>Assessment reminders and results</p>
                                 </div>
                                 <label className="custom-switch">
-                                    <input type="checkbox" checked={notificationSettings.sms} onChange={e => setNotificationSettings({...notificationSettings, sms: e.target.checked})} />
+                                    <input type="checkbox" checked={notificationSettings.quizzes} onChange={e => setNotificationSettings({...notificationSettings, quizzes: e.target.checked})} />
                                     <span className="slider round"></span>
                                 </label>
                             </div>
                             
-                            <button className="save-btn-glowing" onClick={handleSaveNotifications} style={{ marginTop: '1rem', width: '100%' }}>
-                                Save Preferences
+                            <button className="save-btn-glowing" onClick={handleSaveNotifications} disabled={notificationSaving} style={{ marginTop: '1rem', width: '100%' }}>
+                                {notificationSaving ? 'Saving...' : 'Save Preferences'}
                             </button>
                         </div>
                     </div>

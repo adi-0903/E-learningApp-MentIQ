@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../api';
+import { extractApiError, extractList } from '../utils/helpers';
 import './TeacherParents.css';
 
 export function TeacherParents({ onBack }) {
@@ -10,6 +11,7 @@ export function TeacherParents({ onBack }) {
     const [notificationMsg, setNotificationMsg] = useState('');
     const [sending, setSending] = useState(false);
     const [successMsg, setSuccessMsg] = useState('');
+    const [errorMsg, setErrorMsg] = useState('');
 
     useEffect(() => {
         fetchParents();
@@ -18,12 +20,12 @@ export function TeacherParents({ onBack }) {
     const fetchParents = async () => {
         try {
             setLoading(true);
+            setErrorMsg('');
             const res = await api.get('teachers/parents/');
-            if (res.data.success) {
-                setParents(res.data.data);
-            }
+            setParents(extractList(res));
         } catch (err) {
             console.error('Error fetching teacher-parents:', err);
+            setErrorMsg(extractApiError(err, 'Failed to load parent contacts.'));
         } finally {
             setLoading(false);
         }
@@ -35,6 +37,7 @@ export function TeacherParents({ onBack }) {
 
         try {
             setSending(true);
+            setErrorMsg('');
             const res = await api.post('teachers/parents/contact/', {
                 parent_id: selectedParent.id,
                 message: notificationMsg,
@@ -50,14 +53,19 @@ export function TeacherParents({ onBack }) {
             }
         } catch (err) {
             console.error('Error sending parent notification:', err);
+            setErrorMsg(extractApiError(err, 'Failed to send message to parent.'));
         } finally {
             setSending(false);
         }
     };
 
-    const handleSimulateCall = (parent) => {
-        alert(`Initiating secure call to ${parent.name} at ${parent.phone_number || 'Parent Mobile'}...`);
-    }
+    const handleCallParent = (parent) => {
+        if (parent.phone_number) {
+            window.location.assign(`tel:${parent.phone_number}`);
+        } else {
+            setErrorMsg(`No phone number on file for ${parent.name}.`);
+        }
+    };
 
     const filteredParents = parents.filter(p => 
         p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -95,6 +103,11 @@ export function TeacherParents({ onBack }) {
             </header>
 
             <div className="admin-content-container">
+                {errorMsg && (
+                    <div style={{ marginBottom: '1rem', padding: '0.8rem 1rem', borderRadius: '10px', background: 'rgba(239, 68, 68, 0.12)', color: '#fca5a5' }}>
+                        {errorMsg}
+                    </div>
+                )}
                 {loading ? (
                     <div className="loader">Synchronizing contacts...</div>
                 ) : filteredParents.length === 0 ? (
@@ -132,7 +145,7 @@ export function TeacherParents({ onBack }) {
                                 </div>
 
                                 <div className="parent-actions">
-                                    <button className="action-btn call" onClick={() => handleSimulateCall(parent)}>
+                                    <button className="action-btn call" onClick={() => handleCallParent(parent)}>
                                         <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M22 16.92v3a2 2 0 01-2.18 2 19.79 19.79 0 01-8.63-3.07 19.5 19.5 0 01-6-6 19.79 19.79 0 01-3.07-8.67A2 2 0 014.11 2h3a2 2 0 012 1.72 12.84 12.84 0 00.7 2.81 2 2 0 01-.45 2.11L8.09 9.91a16 16 0 006 6l1.27-1.27a2 2 0 012.11-.45 12.84 12.84 0 002.81.7A2 2 0 0122 16.92z"/></svg>
                                         Voice
                                     </button>

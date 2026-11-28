@@ -66,9 +66,17 @@ class AskQbitView(APIView):
             # Student context
             if scope == "lesson" and lesson_id:
                 try:
-                    lesson = Lesson.objects.get(id=lesson_id)
-                    context = f"Lesson Title: {lesson.title}\nContent: {lesson.content}\nDescription: {lesson.description}"
-                except Lesson.DoesNotExist:
+                    lesson = Lesson.objects.select_related('course').get(
+                        id=lesson_id, is_deleted=False, course__is_deleted=False
+                    )
+                    is_enrolled = Enrollment.objects.filter(
+                        student=user, course=lesson.course, is_active=True
+                    ).exists()
+                    if is_enrolled and lesson.course.is_published:
+                        context = f"Lesson Title: {lesson.title}\nContent: {lesson.content}\nDescription: {lesson.description}"
+                    else:
+                        context = "Requested lesson context is unavailable."
+                except (Lesson.DoesNotExist, ValueError):
                     context = "Requested lesson context is unavailable."
             elif scope == "global":
                 enrollments = Enrollment.objects.filter(student=user, is_active=True).select_related('course')
@@ -82,7 +90,12 @@ class AskQbitView(APIView):
         # Process Image if present
         image = None
         if image_file:
+            if getattr(image_file, 'size', 0) > 10 * 1024 * 1024:
+                return Response({"error": "Image file exceeds 10MB limit"}, status=status.HTTP_400_BAD_REQUEST)
             try:
+                image = Image.open(image_file)
+                image.verify()
+                image_file.seek(0)
                 image = Image.open(image_file)
             except Exception:
                 return Response({"error": "Invalid image file"}, status=status.HTTP_400_BAD_REQUEST)
@@ -128,24 +141,47 @@ class GenerateQuizView(APIView):
         content = ""
         if lesson_id:
             try:
-                lesson = Lesson.objects.get(id=lesson_id)
-                content = f"{lesson.title}\n{lesson.content}"
-            except Lesson.DoesNotExist:
+                lesson = Lesson.objects.select_related('course').get(
+                    id=lesson_id, is_deleted=False, course__is_deleted=False
+                )
+            except (Lesson.DoesNotExist, ValueError):
                 return Response({"error": "Lesson not found"}, status=status.HTTP_404_NOT_FOUND)
+
+            role = getattr(request.user, 'role', 'student').lower()
+            if role == 'student':
+                is_enrolled = Enrollment.objects.filter(
+                    student=request.user, course=lesson.course, is_active=True
+                ).exists()
+                if not is_enrolled or not lesson.course.is_published:
+                    return Response(
+                        {"error": "You must be enrolled in this course to generate a lesson quiz."},
+                        status=status.HTTP_403_FORBIDDEN,
+                    )
+            elif role == 'teacher' and lesson.course.teacher != request.user:
+                return Response(
+                    {"error": "You can only generate quizzes for your own courses."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            content = f"{lesson.title}\n{lesson.content}"
         elif topic:
             content = topic
         else:
-             return Response({"error": "Lesson ID or Topic is required"}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"error": "Lesson ID or Topic is required"}, status=status.HTTP_400_BAD_REQUEST)
 
         service = QbitService()
         quiz_json = service.generate_quiz(content)
-        
+
         import json
         try:
             data = json.loads(quiz_json)
             return Response(data)
         except json.JSONDecodeError:
-            return Response({"error": "Failed to generate valid quiz data. Raw: " + quiz_json}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            logger.warning("GenerateQuizView invalid JSON from QbitService: %s", str(quiz_json)[:200])
+            return Response(
+                {"error": "Failed to generate valid quiz data."},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
 
 class GenerateFlashcardsView(APIView):
     permission_classes = [IsAuthenticated]

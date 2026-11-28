@@ -1,13 +1,15 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import ReactDOM from 'react-dom';
-import { ArrowLeft, Mail, Phone, Calendar, BookOpen, GraduationCap, ClipboardCheck, KeyRound, UserX, Edit, Shield, X } from 'lucide-react';
+import { ArrowLeft, Mail, BookOpen, GraduationCap, ClipboardCheck, KeyRound, UserX, Edit, Shield, X } from 'lucide-react';
 import api from '../api';
+import { extractApiError, getAvatarFallback } from '../utils/helpers';
 import './AdminUserDetail.css';
 import './AdminUsers.css';
 
 export function AdminUserDetail({ userId, userType, onBack }) {
     const [user, setUser] = useState(null);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState('');
     const [showResetModal, setShowResetModal] = useState(false);
     const [showEditModal, setShowEditModal] = useState(false);
     const [newPassword, setNewPassword] = useState('');
@@ -17,13 +19,10 @@ export function AdminUserDetail({ userId, userType, onBack }) {
 
     const endpoint = userType === 'teacher' ? 'teachers' : userType === 'parent' ? 'parents' : 'students';
 
-    useEffect(() => {
-        fetchUser();
-    }, [userId]);
-
-    const fetchUser = async () => {
+    const fetchUser = useCallback(async () => {
         try {
             setLoading(true);
+            setLoadError('');
             const res = await api.get(`admin/${endpoint}/${userId}/`);
             if (res.data?.success) {
                 setUser(res.data.data);
@@ -37,10 +36,15 @@ export function AdminUserDetail({ userId, userType, onBack }) {
             }
         } catch (err) {
             console.error('Failed to load user:', err);
+            setLoadError(extractApiError(err, 'Failed to load user details.'));
         } finally {
             setLoading(false);
         }
-    };
+    }, [endpoint, userId]);
+
+    useEffect(() => {
+        if (userId) fetchUser();
+    }, [fetchUser, userId]);
 
     const handleResetPassword = async (e) => {
         e.preventDefault();
@@ -53,8 +57,7 @@ export function AdminUserDetail({ userId, userType, onBack }) {
                 setTimeout(() => { setShowResetModal(false); setActionMsg({ text: '', type: '' }); }, 1500);
             }
         } catch (err) {
-            const messages = err.response?.data ? Object.values(err.response.data).flat().join(' ') : 'Failed to reset password.';
-            setActionMsg({ text: messages, type: 'error' });
+            setActionMsg({ text: extractApiError(err, 'Failed to reset password.'), type: 'error' });
         } finally {
             setSubmitting(false);
         }
@@ -70,7 +73,7 @@ export function AdminUserDetail({ userId, userType, onBack }) {
                 setActionMsg({ text: 'Profile updated successfully!', type: 'success' });
                 setTimeout(() => { setShowEditModal(false); setActionMsg({ text: '', type: '' }); }, 1200);
             }
-        } catch (err) {
+        } catch (_err) {
             setActionMsg({ text: 'Failed to update profile.', type: 'error' });
         } finally {
             setSubmitting(false);
@@ -79,12 +82,14 @@ export function AdminUserDetail({ userId, userType, onBack }) {
 
     const handleDeactivate = async () => {
         try {
+            setLoadError('');
             const res = await api.post(`admin/${endpoint}/${userId}/deactivate/`);
             if (res.data?.success) {
                 fetchUser();
             }
         } catch (err) {
             console.error('Failed to toggle status:', err);
+            setLoadError(extractApiError(err, 'Failed to update account status.'));
         }
     };
 
@@ -112,9 +117,15 @@ export function AdminUserDetail({ userId, userType, onBack }) {
                 <div className="admin-topbar">
                     <div className="admin-topbar-left">
                         <button className="admin-back-btn" onClick={onBack}><ArrowLeft /></button>
-                        <h1>User not found</h1>
+                        <h1>{loadError ? 'Failed to load profile' : 'User not found'}</h1>
                     </div>
                 </div>
+                {loadError && (
+                    <div className="admin-form-error" style={{ marginTop: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span>{loadError}</span>
+                        <button type="button" className="admin-view-all-btn" onClick={fetchUser}>Retry</button>
+                    </div>
+                )}
             </div>
         );
     }
@@ -132,13 +143,20 @@ export function AdminUserDetail({ userId, userType, onBack }) {
                 </div>
             </div>
 
+            {loadError && (
+                <div className="admin-form-error" style={{ marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>{loadError}</span>
+                    <button type="button" className="admin-view-all-btn" onClick={() => setLoadError('')}>Dismiss</button>
+                </div>
+            )}
+
             {/* Profile Card */}
             <div className="admin-profile-card">
                 <div className="admin-profile-banner" />
                 <div className="admin-profile-content">
                     <div className="admin-profile-avatar-wrapper">
                         <img
-                            src={user.profile_image_url || user.profile_avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(user.name)}&background=${isTeacher ? '0891b2' : isParent ? '4f46e5' : '7c3aed'}&color=fff&bold=true&size=200`}
+                            src={user.profile_image_url || user.profile_avatar || getAvatarFallback(user.name, isTeacher ? '0891b2' : isParent ? '4f46e5' : '7c3aed', 200)}
                             alt={user.name}
                             className="admin-profile-avatar"
                         />

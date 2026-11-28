@@ -2,7 +2,7 @@
 Course views - CRUD operations for courses.
 Teachers can create/update/delete. Students can read published courses.
 """
-from django.db.models import Q
+from django.db.models import Count, Q
 from rest_framework import generics, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -35,6 +35,11 @@ class CourseReviewListCreateView(generics.ListCreateAPIView):
 
     def create(self, request, *args, **kwargs):
         course_id = self.kwargs.get('course_id')
+        if not Course.objects.filter(id=course_id, is_published=True, is_deleted=False).exists():
+            return Response(
+                {'success': False, 'error': {'message': 'Published course not found.'}},
+                status=status.HTTP_404_NOT_FOUND,
+            )
         # Check if student already reviewed this course
         if CourseReview.objects.filter(course_id=course_id, student=request.user).exists():
             return Response({
@@ -69,7 +74,11 @@ class CourseListCreateView(generics.ListCreateAPIView):
 
     def get_queryset(self):
         user = self.request.user
-        queryset = Course.objects.select_related('teacher')
+        queryset = Course.objects.select_related('teacher').annotate(
+            _student_count=Count('enrollments', filter=Q(enrollments__is_active=True), distinct=True),
+            _lesson_count=Count('lessons', filter=Q(lessons__is_deleted=False), distinct=True),
+            _quiz_count=Count('quizzes', distinct=True),
+        )
 
         # Teachers see their own courses, students see published ones only
         if user.role == 'teacher':
@@ -127,10 +136,27 @@ class CourseDetailView(generics.RetrieveUpdateDestroyAPIView):
         return CourseDetailSerializer
 
     def get_queryset(self):
-        return Course.objects.select_related('teacher').filter(is_deleted=False)
+        return (
+            Course.objects.select_related('teacher')
+            .filter(is_deleted=False)
+            .annotate(
+                _student_count=Count('enrollments', filter=Q(enrollments__is_active=True), distinct=True),
+                _lesson_count=Count('lessons', filter=Q(lessons__is_deleted=False), distinct=True),
+                _quiz_count=Count('quizzes', distinct=True),
+            )
+        )
 
     def retrieve(self, request, *args, **kwargs):
         instance = self.get_object()
+        is_privileged = (
+            instance.teacher == request.user
+            or getattr(request.user, 'role', None) == 'admin'
+        )
+        if not instance.is_published and not is_privileged:
+            return Response(
+                {'success': False, 'error': {'message': 'Course not found.'}},
+                status=status.HTTP_404_NOT_FOUND,
+            )
         serializer = CourseDetailSerializer(instance)
         return Response({'success': True, 'data': serializer.data})
 

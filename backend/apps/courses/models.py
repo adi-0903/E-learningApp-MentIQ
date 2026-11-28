@@ -87,14 +87,23 @@ class Course(SoftDeleteModel):
 
     @property
     def student_count(self):
+        cached = getattr(self, '_student_count', None)
+        if cached is not None:
+            return cached
         return self.enrollments.filter(is_active=True).count()
 
     @property
     def lesson_count(self):
+        cached = getattr(self, '_lesson_count', None)
+        if cached is not None:
+            return cached
         return self.lessons.count()
 
     @property
     def quiz_count(self):
+        cached = getattr(self, '_quiz_count', None)
+        if cached is not None:
+            return cached
         return self.quizzes.count()
 
 

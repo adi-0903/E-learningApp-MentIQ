@@ -3,7 +3,7 @@ import { Shield, Mail, Phone, Calendar, BarChart3, Settings, Database, ChevronRi
 import api from '../api';
 import './AdminProfile.css';
 
-export function AdminProfile({ userData, onBackToDashboard, onLogout, onUpdateProfile }) {
+export function AdminProfile({ userData, onLogout, onUpdateProfile }) {
     const [isEditing, setIsEditing] = useState(false);
     const [name, setName] = useState(userData?.name || '');
     const [bio, setBio] = useState(userData?.bio || '');
@@ -80,19 +80,20 @@ export function AdminProfile({ userData, onBackToDashboard, onLogout, onUpdatePr
         }
         setChangingPassword(true);
         try {
-            const res = await api.put('auth/change-password/', {
-                current_password: currentPassword,
+            await api.post('auth/change-password/', {
+                old_password: currentPassword,
                 new_password: newPassword,
-                confirm_password: confirmPassword
+                new_password_confirm: confirmPassword,
             });
             setPasswordMsg({ text: 'Password changed successfully!', type: 'success' });
             setCurrentPassword('');
             setNewPassword('');
             setConfirmPassword('');
         } catch (err) {
-            const msg = err.response?.data
-                ? Object.values(err.response.data).flat().join(' ')
-                : 'Failed to change password.';
+            const errData = err.response?.data;
+            const msg = errData?.error?.details
+                ? Object.values(errData.error.details).flat().join(' ')
+                : (errData?.error?.message || errData?.message || (errData ? Object.values(errData).flat().join(' ') : 'Failed to change password.'));
             setPasswordMsg({ text: msg, type: 'error' });
         } finally {
             setChangingPassword(false);

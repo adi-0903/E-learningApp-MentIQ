@@ -355,9 +355,15 @@ class AdminAttendanceSessionSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_total_records(self, obj):
+        cached = getattr(obj, '_total_records', None)
+        if cached is not None:
+            return cached
         return obj.records.count()
 
     def get_present_count(self, obj):
+        cached = getattr(obj, '_present_count', None)
+        if cached is not None:
+            return cached
         return obj.records.filter(is_present=True).count()
 
 
@@ -383,9 +389,14 @@ class AdminQuizSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_attempts_count(self, obj):
+        cached = getattr(obj, '_attempts_count', None)
+        if cached is not None:
+            return cached
         return obj.attempts.count()
 
     def get_avg_score(self, obj):
+        if hasattr(obj, '_avg_score'):
+            return round(obj._avg_score, 1) if obj._avg_score is not None else 0
         attempts = obj.attempts.all()
         if not attempts.exists():
             return 0

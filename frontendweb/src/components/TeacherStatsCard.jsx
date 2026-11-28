@@ -28,11 +28,16 @@ export function TeacherStatsCard() {
 
     if (isLoading) return <div className="teacher-stats-wrapper skeleton"></div>;
 
+    const totalStudents = stats?.total_students || 0;
+    const activeCourses = stats?.active_courses || 0;
+    const avgAttendance = stats?.avg_attendance || 0;
+    const pendingDoubts = stats?.pending_doubts || 0;
+
     const statItems = [
-        { label: "Total Students", value: stats?.total_students || 0, icon: <Users size={20} />, colorClass: "blue", change: "+12% this month" },
-        { label: "Active Courses", value: stats?.active_courses || 0, icon: <BookOpen size={20} />, colorClass: "purple", change: "Updated recently" },
-        { label: "Avg Attendance", value: `${stats?.avg_attendance || 0}%`, icon: <Activity size={20} />, colorClass: "green", change: "Above average" },
-        { label: "Pending Doubts", value: stats?.pending_doubts || 0, icon: <Clock size={20} />, colorClass: "orange", change: "Requires attention" }
+        { label: "Total Students", value: totalStudents, icon: <Users size={20} />, colorClass: "blue", change: totalStudents > 0 ? "Enrolled across courses" : "No enrollments yet" },
+        { label: "Active Courses", value: activeCourses, icon: <BookOpen size={20} />, colorClass: "purple", change: activeCourses > 0 ? "Published & live" : "Create a course" },
+        { label: "Avg Attendance", value: `${avgAttendance}%`, icon: <Activity size={20} />, colorClass: "green", change: avgAttendance >= 75 ? "Strong attendance" : avgAttendance > 0 ? "Needs follow-up" : "No sessions yet" },
+        { label: "Pending Doubts", value: pendingDoubts, icon: <Clock size={20} />, colorClass: "orange", change: pendingDoubts > 0 ? "Requires attention" : "All caught up" }
     ];
 
     return (

@@ -71,6 +71,7 @@ class UserAuthTests(TestCase):
         self.assertEqual(len(otp.otp_code), 4)
         self.assertTrue(otp.otp_code.isdigit())
         self.assertTrue(1000 <= int(otp.otp_code) <= 9999)
+        self.assertNotIn(otp.otp_code, str(response.data))
 
     def test_forgot_password_verify_success(self):
         user = User.objects.create_user(
@@ -196,6 +197,41 @@ class UserAuthTests(TestCase):
         self.assertEqual(len(otp.otp_code), 4)
         self.assertTrue(otp.otp_code.isdigit())
         self.assertTrue(1000 <= int(otp.otp_code) <= 9999)
+        self.assertNotIn(otp.otp_code, str(response.data))
+
+    def test_forgot_password_request_never_leaks_otp_when_delivery_fails(self):
+        from unittest import mock
+        user = User.objects.create_user(
+            email='noleak@mentiq.com',
+            password=self.user_data['password'],
+            name='No Leak',
+            role='student'
+        )
+        with mock.patch('apps.emails.email_utils.send_otp_email', return_value=False):
+            response = self.client.post('/api/v1/auth/forgot-password/request/', {
+                'identifier': user.email
+            }, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        otp = PhoneOTP.objects.filter(user=user, is_used=False).first()
+        self.assertIsNotNone(otp)
+        self.assertNotIn(otp.otp_code, str(response.data))
+        self.assertNotIn('Simulation', str(response.data))
+
+    def test_forgot_password_verify_rejects_weak_password(self):
+        user = User.objects.create_user(
+            email='weakpass@mentiq.com',
+            password=self.user_data['password'],
+            name='Weak Pass',
+            role='student'
+        )
+        self.client.post('/api/v1/auth/forgot-password/request/', {'identifier': user.email}, format='json')
+        otp = PhoneOTP.objects.filter(user=user, is_used=False).first()
+        res = self.client.post('/api/v1/auth/forgot-password/verify/', {
+            'identifier': user.email,
+            'otp_code': otp.otp_code,
+            'new_password': '123',
+        }, format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
 
 
 class SeederLogSecurityTests(TestCase):

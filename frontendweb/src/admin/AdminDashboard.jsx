@@ -1,17 +1,21 @@
 import React, { useState, useEffect } from 'react';
-import { Users, GraduationCap, BookOpen, BarChart3, CreditCard, Radio, Megaphone, ClipboardCheck, Plus, Eye, Shield, TrendingUp } from 'lucide-react';
+import { Users, GraduationCap, BookOpen, BarChart3, Radio, ClipboardCheck, Plus, Eye, Shield, TrendingUp } from 'lucide-react';
 import api from '../api';
+import { extractApiError, getAvatarFallback } from '../utils/helpers';
 import './AdminDashboard.css';
 
 export function AdminDashboard({ onNavigate }) {
     const [stats, setStats] = useState(null);
     const [loading, setLoading] = useState(true);
+    const [errorMsg, setErrorMsg] = useState('');
 
     useEffect(() => {
         fetchDashboard();
     }, []);
 
     const fetchDashboard = async () => {
+        setLoading(true);
+        setErrorMsg('');
         try {
             const res = await api.get('admin/dashboard/');
             if (res.data?.success) {
@@ -19,6 +23,7 @@ export function AdminDashboard({ onNavigate }) {
             }
         } catch (err) {
             console.error('Failed to load admin dashboard:', err);
+            setErrorMsg(extractApiError(err, 'Failed to load dashboard overview.'));
         } finally {
             setLoading(false);
         }
@@ -54,6 +59,13 @@ export function AdminDashboard({ onNavigate }) {
                     ADMIN ACCESS
                 </div>
             </div>
+
+            {errorMsg && (
+                <div className="admin-form-error" style={{ marginBottom: '1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>{errorMsg}</span>
+                    <button onClick={fetchDashboard} className="admin-view-all-btn">Retry</button>
+                </div>
+            )}
 
             {/* Stats Grid */}
             <div className="admin-stats-grid">
@@ -109,9 +121,9 @@ export function AdminDashboard({ onNavigate }) {
                             ))
                         ) : stats?.recent_teachers?.length > 0 ? (
                             stats.recent_teachers.map((teacher, idx) => (
-                                <div key={idx} className="admin-user-row" onClick={() => onNavigate('admin_user_detail', teacher.id)}>
+                                <div key={teacher.id || idx} className="admin-user-row" onClick={() => onNavigate('admin_user_detail', teacher.id, 'teacher')}>
                                     <img
-                                        src={teacher.profile_image_url || teacher.profile_avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(teacher.name)}&background=0891b2&color=fff&bold=true`}
+                                        src={teacher.profile_image_url || teacher.profile_avatar || getAvatarFallback(teacher.name, '0891b2')}
                                         alt={teacher.name}
                                         className="admin-user-avatar"
                                     />
@@ -152,9 +164,9 @@ export function AdminDashboard({ onNavigate }) {
                             ))
                         ) : stats?.recent_students?.length > 0 ? (
                             stats.recent_students.map((student, idx) => (
-                                <div key={idx} className="admin-user-row" onClick={() => onNavigate('admin_user_detail', student.id)}>
+                                <div key={student.id || idx} className="admin-user-row" onClick={() => onNavigate('admin_user_detail', student.id, 'student')}>
                                     <img
-                                        src={student.profile_image_url || student.profile_avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(student.name)}&background=7c3aed&color=fff&bold=true`}
+                                        src={student.profile_image_url || student.profile_avatar || getAvatarFallback(student.name, '7c3aed')}
                                         alt={student.name}
                                         className="admin-user-avatar"
                                     />

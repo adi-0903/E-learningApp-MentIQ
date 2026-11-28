@@ -2,12 +2,16 @@ import React, { useState, useEffect, useRef } from 'react';
 import ReactDOM from 'react-dom';
 import { ArrowLeft, Search, Plus, Eye, UserX, X, GraduationCap } from 'lucide-react';
 import api from '../api';
+import { PaginationBar } from '../components/PaginationBar';
+import { extractApiError, getAvatarFallback, paginateClientList } from '../utils/helpers';
 import './AdminUsers.css';
 
 export function AdminParents({ onBack, onViewDetail }) {
     const [parents, setParents] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [tableError, setTableError] = useState('');
     const [searchTerm, setSearchTerm] = useState('');
+    const [page, setPage] = useState(1);
 
     // Create modal state
     const [showModal, setShowModal] = useState(false);
@@ -30,35 +34,50 @@ export function AdminParents({ onBack, onViewDetail }) {
     const fetchParents = async () => {
         try {
             setLoading(true);
+            setTableError('');
             const res = await api.get('admin/parents/');
             if (res.data.success) setParents(res.data.data);
         } catch (err) {
             console.error('Error fetching parents:', err);
+            setTableError(extractApiError(err, 'Failed to load parent accounts.'));
         } finally {
             setLoading(false);
         }
     };
 
+    const selectedStudentsRef = useRef(selectedStudents);
+    useEffect(() => {
+        selectedStudentsRef.current = selectedStudents;
+    }, [selectedStudents]);
+
     // ── Student search ──────────────────────────────────────
     useEffect(() => {
         clearTimeout(searchTimeout.current);
-        if (!studentQuery.trim()) { setStudentResults([]); return; }
+        if (!studentQuery.trim()) {
+            setStudentResults([]);
+            return undefined;
+        }
+        const controller = new AbortController();
         searchTimeout.current = setTimeout(async () => {
             try {
                 setStudentSearching(true);
-                const res = await api.get(`admin/students/search/?q=${encodeURIComponent(studentQuery)}`);
+                const res = await api.get(`admin/students/search/?q=${encodeURIComponent(studentQuery)}`, { signal: controller.signal });
                 if (res.data?.success) {
-                    // Filter out already-selected students
-                    const filtered = res.data.data.filter(s => !selectedStudents.find(sel => sel.id === s.id));
+                    const filtered = res.data.data.filter(s => !selectedStudentsRef.current.find(sel => sel.id === s.id));
                     setStudentResults(filtered);
                 }
             } catch (err) {
+                if (err.name === 'CanceledError' || err.code === 'ERR_CANCELED') return;
                 console.error('Student search error:', err);
             } finally {
                 setStudentSearching(false);
             }
         }, 350);
-    }, [studentQuery, selectedStudents]);
+        return () => {
+            clearTimeout(searchTimeout.current);
+            controller.abort();
+        };
+    }, [studentQuery]);
 
     const addStudent = (student) => {
         setSelectedStudents(prev => [...prev, student]);
@@ -91,15 +110,7 @@ export function AdminParents({ onBack, onViewDetail }) {
                 }, 1500);
             }
         } catch (err) {
-            const errData = err.response?.data;
-            if (errData?.email) {
-                setFormError(errData.email.join(' '));
-            } else if (errData?.password) {
-                setFormError(errData.password.join(' '));
-            } else {
-                const msg = errData?.message || Object.values(errData || {}).flat().join(' ') || 'Failed to create parent.';
-                setFormError(msg);
-            }
+            setFormError(extractApiError(err, 'Failed to create parent.'));
         } finally {
             setSubmitting(false);
         }
@@ -116,11 +127,13 @@ export function AdminParents({ onBack, onViewDetail }) {
 
     const handleDeactivate = async (e, id) => {
         e.stopPropagation();
+        setTableError('');
         try {
             await api.post(`admin/parents/${id}/deactivate/`);
             fetchParents();
         } catch (err) {
             console.error('Failed to toggle parent status:', err);
+            setTableError(extractApiError(err, 'Failed to update parent status.'));
         }
     };
 
@@ -129,6 +142,7 @@ export function AdminParents({ onBack, onViewDetail }) {
         p.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
         (p.parent_id && String(p.parent_id).includes(searchTerm))
     );
+    const parentPagination = paginateClientList(filteredParents, page, 20);
 
     return (
         <div className="admin-users-page">
@@ -148,7 +162,7 @@ export function AdminParents({ onBack, onViewDetail }) {
                             type="text"
                             placeholder="Search by name, email or ID..."
                             value={searchTerm}
-                            onChange={(e) => setSearchTerm(e.target.value)}
+                            onChange={(e) => { setSearchTerm(e.target.value); setPage(1); }}
                         />
                     </div>
                     <button
@@ -159,6 +173,13 @@ export function AdminParents({ onBack, onViewDetail }) {
                     </button>
                 </div>
             </div>
+
+            {tableError && (
+                <div className="admin-form-error" style={{ marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>{tableError}</span>
+                    <button type="button" className="admin-view-all-btn" onClick={fetchParents}>Retry</button>
+                </div>
+            )}
 
             {/* Table */}
             <div className="admin-table-wrapper">
@@ -190,12 +211,12 @@ export function AdminParents({ onBack, onViewDetail }) {
                             </tr>
                         </thead>
                         <tbody>
-                            {filteredParents.map(parent => (
+                            {parentPagination.items.map(parent => (
                                 <tr key={parent.id} onClick={() => onViewDetail && onViewDetail(parent.id, 'parent')}>
                                     <td>
                                         <div className="admin-table-user">
                                             <img
-                                                src={parent.profile_image_url || parent.profile_avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(parent.name)}&background=4f46e5&color=fff&bold=true`}
+                                                src={parent.profile_image_url || parent.profile_avatar || getAvatarFallback(parent.name, '4f46e5')}
                                                 alt={parent.name}
                                             />
                                             <div>
@@ -259,6 +280,16 @@ export function AdminParents({ onBack, onViewDetail }) {
                             ))}
                         </tbody>
                     </table>
+                )}
+                {!loading && filteredParents.length > 0 && (
+                    <PaginationBar
+                        page={parentPagination.page}
+                        totalPages={parentPagination.totalPages}
+                        hasNext={parentPagination.hasNext}
+                        hasPrevious={parentPagination.hasPrevious}
+                        totalCount={parentPagination.totalCount}
+                        onPageChange={setPage}
+                    />
                 )}
             </div>
 

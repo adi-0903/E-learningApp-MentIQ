@@ -13,11 +13,12 @@ import './AnnouncementPopup.css';
  *   PERSONAL (target_student set) → Always show, like urgent.
  *   Target audience filtering: 'all' | 'students' | 'teachers'
  */
-export function AnnouncementPopup({ userRole }) {
+export function AnnouncementPopup({ userRole, userData }) {
     const [popupQueue, setPopupQueue] = useState([]);      // announcements to show
     const [currentIndex, setCurrentIndex] = useState(0);
     const [isVisible, setIsVisible] = useState(false);
     const [isAnimatingOut, setIsAnimatingOut] = useState(false);
+    const popupUserScope = userData?.id || userData?.email || 'anon';
 
     const fetchAndFilter = useCallback(async () => {
         try {
@@ -46,9 +47,9 @@ export function AnnouncementPopup({ userRole }) {
 
             if (relevant.length === 0) return;
 
-            // Decide which to show based on localStorage tracking
+            // Decide which to show based on user-scoped localStorage tracking
             const toShow = relevant.filter(a => {
-                const key = `ann_popup_${a.id}`;
+                const key = `ann_popup_${popupUserScope}_${a.id}`;
                 const record = localStorage.getItem(key);
                 const p = (a.priority || '').toLowerCase();
                 const isPersonal = !!a.target_student;
@@ -79,7 +80,7 @@ export function AnnouncementPopup({ userRole }) {
         } catch (err) {
             console.error('AnnouncementPopup: failed to fetch', err);
         }
-    }, [userRole]);
+    }, [popupUserScope, userRole]);
 
     useEffect(() => {
         // Small delay so the dashboard has time to render first
@@ -92,7 +93,7 @@ export function AnnouncementPopup({ userRole }) {
 
         const current = popupQueue[currentIndex];
         if (current) {
-            const key = `ann_popup_${current.id}`;
+            const key = `ann_popup_${popupUserScope}_${current.id}`;
             const p = (current.priority || '').toLowerCase();
             const currentIsPersonal = !!current.target_student;
 

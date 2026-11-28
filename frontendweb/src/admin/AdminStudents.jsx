@@ -1,15 +1,21 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import ReactDOM from 'react-dom';
-import { ArrowLeft, Search, Plus, Eye, UserX, X, Send, MessageSquare, Edit } from 'lucide-react';
+import { ArrowLeft, Search, Plus, Eye, UserX, X, MessageSquare, Edit } from 'lucide-react';
 import api from '../api';
+import { extractApiError, extractPaginationMeta, getAvatarFallback } from '../utils/helpers';
+import { AdminPersonalMessageModal } from './AdminPersonalMessageModal';
+import { PaginationBar } from '../components/PaginationBar';
 import './AdminUsers.css';
 
-export function AdminStudents({ onBack, onViewDetail }) {
+export function AdminStudents({ onBack, onViewDetail, autoOpenCreate = false }) {
     const [students, setStudents] = useState([]);
     const [count, setCount] = useState(0);
+    const [page, setPage] = useState(1);
+    const [pageMeta, setPageMeta] = useState({ hasNext: false, hasPrevious: false, totalPages: 1 });
     const [loading, setLoading] = useState(true);
+    const [tableError, setTableError] = useState('');
     const [search, setSearch] = useState('');
-    const [showModal, setShowModal] = useState(false);
+    const [showModal, setShowModal] = useState(autoOpenCreate);
     const [formData, setFormData] = useState({ name: '', email: '', password: '', phone_number: '', bio: '', grade_level: '' });
     const [isEditing, setIsEditing] = useState(false);
     const [editId, setEditId] = useState(null);
@@ -20,30 +26,46 @@ export function AdminStudents({ onBack, onViewDetail }) {
     // Personal announcement modal state
     const [showMsgModal, setShowMsgModal] = useState(false);
     const [msgTarget, setMsgTarget] = useState(null); // { id, name }
-    const [msgForm, setMsgForm] = useState({ title: '', content: '', priority: 'high' });
-    const [msgSending, setMsgSending] = useState(false);
-    const [msgSuccess, setMsgSuccess] = useState('');
-    const [msgError, setMsgError] = useState('');
 
     useEffect(() => {
-        fetchStudents();
-    }, [search]);
+        if (autoOpenCreate) {
+            setIsEditing(false);
+            setEditId(null);
+            setShowModal(true);
+        }
+    }, [autoOpenCreate]);
 
-    const fetchStudents = async () => {
+    const fetchStudents = useCallback(async (signal) => {
         try {
             setLoading(true);
-            const res = await api.get(`admin/students/?search=${search}`);
+            setTableError('');
+            const res = await api.get(`admin/students/?search=${encodeURIComponent(search)}&page=${page}`, { signal });
             if (res.data?.success) {
                 const data = res.data.data;
-                setStudents(Array.isArray(data) ? data : data.results || []);
-                setCount(res.data.count || 0);
+                const list = Array.isArray(data) ? data : data.results || [];
+                setStudents(list);
+                setCount(res.data.count || list.length);
+                setPageMeta(extractPaginationMeta(res, list.length));
             }
         } catch (err) {
+            if (err.name === 'CanceledError' || err.code === 'ERR_CANCELED') return;
             console.error('Failed to load students:', err);
+            setTableError(extractApiError(err, 'Failed to load students.'));
         } finally {
             setLoading(false);
         }
-    };
+    }, [search, page]);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => {
+            fetchStudents(controller.signal);
+        }, 250);
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+        };
+    }, [fetchStudents]);
 
     const handleCreate = async (e) => {
         e.preventDefault();
@@ -81,21 +103,7 @@ export function AdminStudents({ onBack, onViewDetail }) {
                 }
             }
         } catch (err) {
-            const errData = err.response?.data;
-            if (errData?.error) {
-                const errorObj = errData.error;
-                if (errorObj.details && typeof errorObj.details === 'object' && Object.keys(errorObj.details).length > 0) {
-                    const detailMessages = Object.values(errorObj.details).flat().join(' ');
-                    setFormError(detailMessages);
-                } else {
-                    setFormError(errorObj.message || 'Failed to create student.');
-                }
-            } else if (errData) {
-                const messages = typeof errData === 'string' ? errData : Object.values(errData).flat().join(' ');
-                setFormError(messages || 'Failed to create student.');
-            } else {
-                setFormError('Network error. Please try again.');
-            }
+            setFormError(extractApiError(err, isEditing ? 'Failed to update student.' : 'Failed to create student.'));
         } finally {
             setSubmitting(false);
         }
@@ -103,11 +111,13 @@ export function AdminStudents({ onBack, onViewDetail }) {
 
     const handleDeactivate = async (e, id) => {
         e.stopPropagation();
+        setTableError('');
         try {
             await api.post(`admin/students/${id}/deactivate/`);
             fetchStudents();
         } catch (err) {
             console.error('Failed to toggle student status:', err);
+            setTableError(extractApiError(err, 'Failed to update student status.'));
         }
     };
 
@@ -131,41 +141,7 @@ export function AdminStudents({ onBack, onViewDetail }) {
     const openMsgModal = (e, student) => {
         e.stopPropagation();
         setMsgTarget({ id: student.id, name: student.name, email: student.email });
-        setMsgForm({ title: '', content: '', priority: 'high' });
-        setMsgSuccess('');
-        setMsgError('');
         setShowMsgModal(true);
-    };
-
-    const handleSendMsg = async () => {
-        if (!msgForm.title.trim() || !msgForm.content.trim()) {
-            setMsgError('Title and message are required.');
-            return;
-        }
-        setMsgSending(true);
-        setMsgError('');
-        setMsgSuccess('');
-        try {
-            const res = await api.post(`admin/students/${msgTarget.id}/send-announcement/`, {
-                title: msgForm.title.trim(),
-                content: msgForm.content.trim(),
-                priority: msgForm.priority,
-            });
-            if (res.data?.success) {
-                setMsgSuccess(res.data.message || 'Message sent!');
-                setTimeout(() => {
-                    setShowMsgModal(false);
-                    setMsgSuccess('');
-                }, 1800);
-            }
-        } catch (err) {
-            const msg = err.response?.data?.error?.message
-                || err.response?.data?.message
-                || 'Failed to send message.';
-            setMsgError(msg);
-        } finally {
-            setMsgSending(false);
-        }
     };
 
     return (
@@ -186,7 +162,7 @@ export function AdminStudents({ onBack, onViewDetail }) {
                             type="text"
                             placeholder="Search by name, email, ID..."
                             value={search}
-                            onChange={(e) => setSearch(e.target.value)}
+                            onChange={(e) => { setSearch(e.target.value); setPage(1); }}
                         />
                     </div>
                     <button className="admin-add-btn" onClick={() => { setIsEditing(false); setEditId(null); setFormData({ name: '', email: '', password: '', phone_number: '', bio: '', grade_level: '' }); setFormError(''); setFormSuccess(''); setShowModal(true); }}>
@@ -194,6 +170,13 @@ export function AdminStudents({ onBack, onViewDetail }) {
                     </button>
                 </div>
             </div>
+
+            {tableError && (
+                <div className="admin-form-error" style={{ marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>{tableError}</span>
+                    <button type="button" className="admin-view-all-btn" onClick={() => fetchStudents()}>Retry</button>
+                </div>
+            )}
 
             {/* Table */}
             <div className="admin-table-wrapper">
@@ -214,12 +197,12 @@ export function AdminStudents({ onBack, onViewDetail }) {
                         {loading ? (
                             Array.from({ length: 5 }).map((_, i) => (
                                 <tr key={i}>
-                                    <td colSpan="7"><div className="admin-skeleton" style={{ height: 20, width: '100%' }} /></td>
+                                    <td colSpan="8"><div className="admin-skeleton" style={{ height: 20, width: '100%' }} /></td>
                                 </tr>
                             ))
                         ) : students.length === 0 ? (
                             <tr>
-                                <td colSpan="7" style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-muted)' }}>
+                                <td colSpan="8" style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-muted)' }}>
                                     No students found
                                 </td>
                             </tr>
@@ -229,7 +212,7 @@ export function AdminStudents({ onBack, onViewDetail }) {
                                     <td>
                                         <div className="admin-table-user">
                                             <img
-                                                src={s.profile_image_url || s.profile_avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(s.name)}&background=7c3aed&color=fff&bold=true`}
+                                                src={s.profile_image_url || s.profile_avatar || getAvatarFallback(s.name, '7c3aed')}
                                                 alt={s.name}
                                             />
                                             <div>
@@ -272,6 +255,15 @@ export function AdminStudents({ onBack, onViewDetail }) {
                 </table>
             </div>
 
+            <PaginationBar
+                page={page}
+                totalPages={pageMeta.totalPages}
+                hasNext={pageMeta.hasNext}
+                hasPrevious={pageMeta.hasPrevious}
+                totalCount={count}
+                onPageChange={setPage}
+            />
+
             {/* Create Student Modal */}
             {showModal && ReactDOM.createPortal(
                 <div className="admin-modal-overlay" onClick={() => setShowModal(false)}>
@@ -301,6 +293,7 @@ export function AdminStudents({ onBack, onViewDetail }) {
                                         placeholder="student@example.com"
                                         value={formData.email}
                                         onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                                        disabled={isEditing}
                                         required
                                     />
                                 </div>
@@ -356,82 +349,15 @@ export function AdminStudents({ onBack, onViewDetail }) {
                 document.body
             )}
 
-            {/* Send Personal Announcement Modal */}
-            {showMsgModal && ReactDOM.createPortal(
-                <div className="admin-modal-overlay" onClick={() => setShowMsgModal(false)}>
-                    <div className="admin-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '540px' }}>
-                        <div className="admin-modal-header">
-                            <h2><MessageSquare size={20} /> Send Personal Message</h2>
-                            <button className="admin-modal-close" onClick={() => setShowMsgModal(false)}>
-                                <X />
-                            </button>
-                        </div>
-                        <div className="admin-modal-body">
-                            {/* Recipient preview */}
-                            <div className="admin-audience-preview" style={{ marginBottom: '1.2rem' }}>
-                                <div className="admin-audience-preview-icon">
-                                    <img
-                                        src={`https://ui-avatars.com/api/?name=${encodeURIComponent(msgTarget?.name || '')}&background=6366f1&color=fff&bold=true&size=40`}
-                                        alt=""
-                                        style={{ width: 40, height: 40, borderRadius: '50%' }}
-                                    />
-                                </div>
-                                <div className="admin-audience-preview-text">
-                                    <strong>Sending to: {msgTarget?.name}</strong>
-                                    <span>{msgTarget?.email} — Only this student will see this message as a popup.</span>
-                                </div>
-                            </div>
-
-                            <div className="admin-form-group">
-                                <label>Subject</label>
-                                <input
-                                    type="text"
-                                    placeholder="e.g. Regarding Your Attendance"
-                                    value={msgForm.title}
-                                    onChange={(e) => setMsgForm({ ...msgForm, title: e.target.value })}
-                                />
-                            </div>
-
-                            <div className="admin-form-group">
-                                <label>Message</label>
-                                <textarea
-                                    placeholder="Write your personal message to this student..."
-                                    value={msgForm.content}
-                                    onChange={(e) => setMsgForm({ ...msgForm, content: e.target.value })}
-                                    rows={5}
-                                    style={{ resize: 'vertical' }}
-                                />
-                            </div>
-
-                            <div className="admin-form-group">
-                                <label>Priority</label>
-                                <select
-                                    value={msgForm.priority}
-                                    onChange={(e) => setMsgForm({ ...msgForm, priority: e.target.value })}
-                                >
-                                    <option value="normal">Normal</option>
-                                    <option value="high">High — Shows as popup twice</option>
-                                    <option value="urgent">Urgent — Shows popup every visit</option>
-                                </select>
-                            </div>
-
-                            {msgError && <div className="admin-form-error">{msgError}</div>}
-                            {msgSuccess && <div className="admin-form-success">{msgSuccess}</div>}
-
-                            <button
-                                className="admin-submit-btn"
-                                onClick={handleSendMsg}
-                                disabled={msgSending || !msgForm.title.trim() || !msgForm.content.trim()}
-                            >
-                                {msgSending ? 'Sending...' : (
-                                    <><Send size={16} /> Send Personal Message</>
-                                )}
-                            </button>
-                        </div>
-                    </div>
-                </div>,
-                document.body
-            )}
+            <AdminPersonalMessageModal
+                isOpen={showMsgModal}
+                target={msgTarget}
+                roleLabel="student"
+                endpointPrefix="students"
+                accentColor="6366f1"
+                placeholderSubject="e.g. Regarding Your Attendance"
+                onClose={() => setShowMsgModal(false)}
+            />
         </div>
     );
 }

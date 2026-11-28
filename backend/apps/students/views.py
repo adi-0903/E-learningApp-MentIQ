@@ -2,6 +2,7 @@
 Student-specific views.
 All endpoints here are restricted to users with role='student'.
 """
+import logging
 from collections import defaultdict
 
 from django.contrib.auth import get_user_model
@@ -140,7 +141,6 @@ class StudentDashboardView(APIView):
             'overall_progress': round(overall, 1),
         }
 
-
         return Response({'success': True, 'data': data})
 
 
@@ -258,9 +258,7 @@ class StudentKnowledgeGraphView(APIView):
 
         return [node_map[node['id']] for node in nodes]
 
-    def get(self, request):
-        student = request.user
-
+    def build_graph_payload(self, student):
         enrolled_courses = Course.objects.filter(
             enrollments__student=student,
             enrollments__is_active=True,
@@ -421,6 +419,10 @@ class StudentKnowledgeGraphView(APIView):
             }
         }
 
+        return data
+
+    def get(self, request):
+        data = self.build_graph_payload(request.user)
         return Response({'success': True, 'data': data})
 
 
@@ -635,7 +637,7 @@ class StudentSessionBookingCreateView(generics.CreateAPIView):
                 data={'booking_id': str(booking.id), 'type': 'booking'}
             )
         except Exception as e:
-            print(f"Booking Notification Failure: {e}")
+            logging.getLogger(__name__).warning("Booking Notification Failure: %s", e)
 
         return Response({
             'success': True, 
@@ -668,7 +670,7 @@ class StudentMessageTeacherView(generics.CreateAPIView):
                 data={'sender_id': str(msg.sender.id), 'type': 'direct_message'}
             )
         except Exception as e:
-            print(f"Message Notification Failure: {e}")
+            logging.getLogger(__name__).warning("Message Notification Failure: %s", e)
 
 class StudentMessageHistoryView(generics.ListAPIView):
     """

@@ -1,31 +1,45 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { ArrowLeft, Search } from 'lucide-react';
 import api from '../api';
+import { PaginationBar } from '../components/PaginationBar';
+import { extractApiError, extractList, extractPaginationMeta } from '../utils/helpers';
 import './AdminUsers.css';
 
 export function AdminEnrollments({ onBack }) {
     const [enrollments, setEnrollments] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [errorMsg, setErrorMsg] = useState('');
     const [search, setSearch] = useState('');
+    const [page, setPage] = useState(1);
+    const [pageMeta, setPageMeta] = useState({ count: 0, hasNext: false, hasPrevious: false, totalPages: 1 });
 
-    useEffect(() => {
-        fetchEnrollments();
-    }, [search]);
-
-    const fetchEnrollments = async () => {
+    const fetchEnrollments = useCallback(async (signal, targetPage = page) => {
         try {
             setLoading(true);
-            const res = await api.get(`admin/enrollments/?search=${search}`);
-            if (res.data) {
-                const data = res.data.results || res.data.data || res.data;
-                setEnrollments(Array.isArray(data) ? data : []);
-            }
+            setErrorMsg('');
+            const res = await api.get(`admin/enrollments/?search=${encodeURIComponent(search)}&page=${targetPage}`, { signal });
+            const list = extractList(res);
+            setEnrollments(list);
+            setPageMeta(extractPaginationMeta(res, list.length));
         } catch (err) {
+            if (err.name === 'CanceledError' || err.code === 'ERR_CANCELED') return;
             console.error('Failed to load enrollments:', err);
+            setErrorMsg(extractApiError(err, 'Failed to load enrollments.'));
         } finally {
             setLoading(false);
         }
-    };
+    }, [search, page]);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => {
+            fetchEnrollments(controller.signal, page);
+        }, 250);
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+        };
+    }, [fetchEnrollments, page]);
 
     return (
         <div className="admin-users-page">
@@ -35,7 +49,7 @@ export function AdminEnrollments({ onBack }) {
                         <ArrowLeft />
                     </button>
                     <h1>All Enrollments</h1>
-                    <span className="admin-count-badge">{enrollments.length} records</span>
+                    <span className="admin-count-badge">{pageMeta.count || enrollments.length} records</span>
                 </div>
                 <div className="admin-search-bar">
                     <Search />
@@ -43,10 +57,17 @@ export function AdminEnrollments({ onBack }) {
                         type="text"
                         placeholder="Search by student or course..."
                         value={search}
-                        onChange={(e) => setSearch(e.target.value)}
+                        onChange={(e) => { setSearch(e.target.value); setPage(1); }}
                     />
                 </div>
             </div>
+
+            {errorMsg && (
+                <div className="admin-form-error" style={{ marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>{errorMsg}</span>
+                    <button type="button" className="admin-view-all-btn" onClick={() => fetchEnrollments(undefined, page)}>Retry</button>
+                </div>
+            )}
 
             <div className="admin-table-wrapper">
                 <table className="admin-table">
@@ -95,6 +116,14 @@ export function AdminEnrollments({ onBack }) {
                         )}
                     </tbody>
                 </table>
+                <PaginationBar
+                    page={page}
+                    totalPages={pageMeta.totalPages}
+                    hasNext={pageMeta.hasNext}
+                    hasPrevious={pageMeta.hasPrevious}
+                    totalCount={pageMeta.count}
+                    onPageChange={setPage}
+                />
             </div>
         </div>
     );

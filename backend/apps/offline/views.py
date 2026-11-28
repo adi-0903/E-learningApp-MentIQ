@@ -3,6 +3,8 @@ Offline Mode API Views.
 Endpoints for listing downloadable micro-lessons, initiating downloads,
 tracking download state, and syncing offline progress.
 """
+import logging
+
 from django.utils import timezone
 from rest_framework import generics, status
 from rest_framework.permissions import IsAuthenticated
@@ -10,6 +12,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.pagination import StandardPagination
+from apps.enrollments.models import Enrollment
 
 from .models import MicroLesson, OfflineDownload
 from .serializers import (
@@ -21,11 +24,14 @@ from .serializers import (
     SyncProgressSerializer,
 )
 
+logger = logging.getLogger(__name__)
+
 
 class AvailableMicroLessonsView(generics.ListAPIView):
     """
     GET /api/v1/offline/micro-lessons/
-    List all micro-lessons available for download.
+    List micro-lessons available for download.
+    Only shows lessons from published courses the user is enrolled in.
     Optionally filter by course_id.
     """
     serializer_class = MicroLessonListSerializer
@@ -33,10 +39,19 @@ class AvailableMicroLessonsView(generics.ListAPIView):
     pagination_class = StandardPagination
 
     def get_queryset(self):
+        user = self.request.user
+        # Only enrolled, published courses
+        enrolled_course_ids = Enrollment.objects.filter(
+            student=user, is_active=True
+        ).values_list('course_id', flat=True)
+
         qs = MicroLesson.objects.select_related(
             'lesson', 'lesson__course'
         ).filter(
             compression_status=MicroLesson.CompressionStatus.COMPLETED,
+            lesson__course_id__in=enrolled_course_ids,
+            lesson__course__is_published=True,
+            lesson__course__is_deleted=False,
         )
         course_id = self.request.query_params.get('course_id')
         if course_id:
@@ -48,14 +63,23 @@ class MicroLessonDetailView(generics.RetrieveAPIView):
     """
     GET /api/v1/offline/micro-lessons/<id>/
     Get detail of a specific micro-lesson.
+    Only accessible if the user is enrolled in the micro-lesson's course.
     """
     serializer_class = MicroLessonDetailSerializer
     permission_classes = [IsAuthenticated]
     lookup_field = 'id'
 
     def get_queryset(self):
+        # Restrict to published courses the user is enrolled in
+        enrolled_course_ids = Enrollment.objects.filter(
+            student=self.request.user, is_active=True
+        ).values_list('course_id', flat=True)
         return MicroLesson.objects.select_related(
             'lesson', 'lesson__course'
+        ).filter(
+            lesson__course_id__in=enrolled_course_ids,
+            lesson__course__is_published=True,
+            lesson__course__is_deleted=False,
         )
 
     def retrieve(self, request, *args, **kwargs):
@@ -227,17 +251,24 @@ class SyncProgressView(APIView):
 
             # Also sync completion to the main progress system
             try:
-                from apps.progress.models import LessonProgress
-                LessonProgress.objects.update_or_create(
+                from apps.progress.models import LessonProgress, CourseProgress
+                lp, _ = LessonProgress.objects.update_or_create(
                     student=request.user,
                     lesson=download.micro_lesson.lesson,
                     defaults={
-                        'is_completed': True,
+                        'completed': True,  # correct field name on LessonProgress
                         'completed_at': download.completed_at_offline or timezone.now(),
                     },
                 )
-            except Exception:
-                pass  # Don't fail sync if progress sync fails
+                # Recalculate course-level progress too
+                cp, _ = CourseProgress.objects.get_or_create(
+                    student=request.user,
+                    course=download.micro_lesson.lesson.course,
+                )
+                cp.last_lesson = download.micro_lesson.lesson
+                cp.recalculate()
+            except Exception as exc:
+                logger.warning("Offline sync: LessonProgress update failed: %s", exc)
 
         download.save()
 
@@ -275,6 +306,26 @@ class BulkSyncView(APIView):
                     download.completed_at_offline = item_data.get(
                         'completed_at_offline', timezone.now()
                     )
+                    # Sync to LessonProgress
+                    try:
+                        from apps.progress.models import LessonProgress, CourseProgress
+                        lp, _ = LessonProgress.objects.update_or_create(
+                            student=request.user,
+                            lesson=download.micro_lesson.lesson,
+                            defaults={
+                                'completed': True,
+                                'completed_at': download.completed_at_offline or timezone.now(),
+                            },
+                        )
+                        cp, _ = CourseProgress.objects.get_or_create(
+                            student=request.user,
+                            course=download.micro_lesson.lesson.course,
+                        )
+                        cp.last_lesson = download.micro_lesson.lesson
+                        cp.recalculate()
+                    except Exception as exc:
+                        logger.warning("BulkSync: LessonProgress update failed for %s: %s", item_data['download_id'], exc)
+
                 download.save()
                 results.append({'id': str(download.id), 'synced': True})
             except OfflineDownload.DoesNotExist:

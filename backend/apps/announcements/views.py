@@ -1,6 +1,8 @@
 """
 Announcement views.
 """
+import logging
+
 from django.db.models import Q
 from rest_framework import generics, status
 from rest_framework.permissions import IsAuthenticated
@@ -14,6 +16,8 @@ from .models import Announcement
 from .serializers import AnnouncementCreateSerializer, AnnouncementListSerializer
 from apps.notifications.utils import bulk_create_notifications, create_notification
 from apps.notifications.models import Notification
+
+logger = logging.getLogger(__name__)
 
 
 class AnnouncementListCreateView(generics.ListCreateAPIView):
@@ -120,7 +124,7 @@ class AnnouncementListCreateView(generics.ListCreateAPIView):
                         data=data
                     )
         except Exception as e:
-            print(f"Announcement Notification Failure: {e}")
+            logger.warning("Announcement notification failure: %s", e)
 
         return Response({
             'success': True,
@@ -139,7 +143,41 @@ class AnnouncementDetailView(generics.RetrieveUpdateDestroyAPIView):
     lookup_field = 'id'
 
     def get_queryset(self):
-        return Announcement.objects.select_related('teacher', 'course')
+        """
+        Return only the announcements this user is allowed to see, identical
+        to AnnouncementListCreateView.get_queryset(). This prevents IDOR where
+        any authenticated user with a UUID could retrieve a private announcement.
+        """
+        user = self.request.user
+        if user.role == 'teacher':
+            own = Q(teacher=user) & Q(target_student__isnull=True)
+            admin_for_teachers = Q(created_by_admin=True) & (
+                Q(target_audience='teachers') | Q(target_audience='all')
+            ) & Q(target_student__isnull=True)
+            personal = Q(target_student=user)
+            return Announcement.objects.filter(
+                own | admin_for_teachers | personal
+            ).select_related('teacher', 'course').distinct()
+        elif user.role == 'student':
+            enrolled_ids = Enrollment.objects.filter(
+                student=user, is_active=True
+            ).values_list('course_id', flat=True)
+            audience_filter = Q(target_audience='all') | Q(target_audience='students')
+            course_filter = Q(course__isnull=True) | Q(course_id__in=enrolled_ids)
+            general = audience_filter & course_filter & Q(target_student__isnull=True)
+            personal = Q(target_student=user)
+            return Announcement.objects.filter(
+                general | personal
+            ).select_related('teacher', 'course').distinct()
+        elif user.role == 'parent':
+            audience_filter = Q(target_audience='all') | Q(target_audience='parents')
+            general = audience_filter & Q(course__isnull=True) & Q(target_student__isnull=True)
+            personal = Q(target_student=user)
+            return Announcement.objects.filter(
+                general | personal
+            ).select_related('teacher', 'course').distinct()
+        # Admin sees all
+        return Announcement.objects.all().select_related('teacher', 'course')
 
     def retrieve(self, request, *args, **kwargs):
         instance = self.get_object()
@@ -152,7 +190,7 @@ class AnnouncementDetailView(generics.RetrieveUpdateDestroyAPIView):
                 {'success': False, 'error': {'message': 'Only the author can update.'}},
                 status=status.HTTP_403_FORBIDDEN,
             )
-        
+
         # Use partial=True to allow partial updates (PATCH)
         partial = kwargs.pop('partial', False)
         serializer = self.get_serializer(instance, data=request.data, partial=partial)

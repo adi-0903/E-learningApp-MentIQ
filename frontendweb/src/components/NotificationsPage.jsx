@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import './NotificationsPage.css';
 import api from '../api';
+import { extractList, getReadAnnouncementsKey, isSafeHttpUrl } from '../utils/helpers';
 
-export function NotificationsPage({ onBack }) {
+export function NotificationsPage({ userData }) {
+    const readStorageKey = getReadAnnouncementsKey(userData);
     const [announcements, setAnnouncements] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
     const [selectedNotification, setSelectedNotification] = useState(null);
@@ -12,22 +14,18 @@ export function NotificationsPage({ onBack }) {
     useEffect(() => {
         fetchAnnouncements();
         try {
-            const ids = JSON.parse(localStorage.getItem('read_announcements')) || [];
+            const ids = JSON.parse(localStorage.getItem(readStorageKey)) || [];
             setReadIds(ids);
-        } catch (e) { }
-    }, []);
+        } catch (_e) {
+            setReadIds([]);
+        }
+    }, [readStorageKey]);
 
     const fetchAnnouncements = async () => {
         setIsLoading(true);
         try {
             const res = await api.get('announcements/');
-            if (res.data && res.data.success) {
-                const items = Array.isArray(res.data.data) ? res.data.data : (res.data.data.results || []);
-                setAnnouncements(items);
-            } else if (res.data && res.data.results) {
-                const items = res.data.results;
-                setAnnouncements(items);
-            }
+            setAnnouncements(extractList(res));
         } catch (error) {
             console.error('Failed to fetch notifications', error);
         } finally {
@@ -35,14 +33,14 @@ export function NotificationsPage({ onBack }) {
         }
     };
 
-    const handleNotificationClick = (ann, currentItems = announcements) => {
+    const handleNotificationClick = (ann) => {
         setSelectedNotification(ann);
 
         let newReadIds = [...readIds];
         if (!newReadIds.includes(ann.id)) {
             newReadIds.push(ann.id);
             setReadIds(newReadIds);
-            localStorage.setItem('read_announcements', JSON.stringify(newReadIds));
+            localStorage.setItem(readStorageKey, JSON.stringify(newReadIds));
             // Tell header to recalculate unread badge
             window.dispatchEvent(new Event('announcementsRead'));
         }
@@ -140,7 +138,7 @@ export function NotificationsPage({ onBack }) {
                                     ))}
                                 </div>
 
-                                {selectedNotification.attachment && (
+                                {selectedNotification.attachment && isSafeHttpUrl(selectedNotification.attachment) && (
                                     <div className="viewer-attachment-box">
                                         <div className="attachment-header">
                                             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"></path></svg>

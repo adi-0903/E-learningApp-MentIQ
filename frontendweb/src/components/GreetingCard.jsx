@@ -1,15 +1,11 @@
 import React from 'react';
 import './GreetingCard.css';
+import { getDefaultPortrait } from '../utils/helpers';
 
 export function GreetingCard({ userData, userRole, onEnrollCourse }) {
     const isTeacher = userRole === 'teacher';
-    // If the name exists, grab just the first word (first name) for a casual greeting
     const firstName = userData?.name ? userData.name.split(' ')[0] : (isTeacher ? 'Instructor' : 'Student');
-
-    // Smart heuristic based on common name endings to assign default gender avatar
-    const lowerName = firstName.toLowerCase();
-    const isFemale = lowerName.endsWith('a') || lowerName.endsWith('i') || lowerName.endsWith('e') || lowerName.endsWith('y');
-    const portraitSrc = isFemale ? "/premium_student_portrait_female.png" : "/premium_student_portrait.png";
+    const portraitSrc = getDefaultPortrait(userData?.name, isTeacher ? 'Instructor' : 'Student');
 
     return (
         <div className="card greeting-card slide-up" style={{ animationDelay: '0.6s' }}>

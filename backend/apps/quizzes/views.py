@@ -1,10 +1,13 @@
 """
 Quiz views - CRUD for quizzes/questions, submit/grade, results.
 """
+import logging
 from rest_framework import generics, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+logger = logging.getLogger(__name__)
 
 from apps.core.pagination import StandardPagination
 from apps.core.permissions import IsStudent, IsTeacher, IsTeacherOrReadOnly
@@ -18,6 +21,7 @@ from .serializers import (
     QuizListSerializer,
     QuizQuestionCreateSerializer,
     QuizSubmitSerializer,
+    QuizTeacherDetailSerializer,
 )
 
 
@@ -51,7 +55,7 @@ class QuizListCreateView(generics.ListCreateAPIView):
 
         # Trigger notifications for enrolled students
         try:
-            from apps.notifications.utils import create_notification
+            from apps.notifications.utils import bulk_create_notifications
             from apps.notifications.models import Notification
             from apps.users.models import User
             
@@ -69,16 +73,15 @@ class QuizListCreateView(generics.ListCreateAPIView):
                 'type': 'quiz'
             }
 
-            for student in students:
-                create_notification(
-                    user=student,
-                    title=title,
-                    body=body,
-                    notification_type=Notification.TypeChoices.QUIZ,
-                    data=data
-                )
+            bulk_create_notifications(
+                students,
+                title=title,
+                body=body,
+                notification_type=Notification.TypeChoices.QUIZ,
+                data=data,
+            )
         except Exception as e:
-            print(f"Quiz Notification Failure: {e}")
+            logger.warning("Quiz Notification Failure: %s", e)
 
         return Response({
             'success': True,
@@ -104,6 +107,31 @@ class QuizDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     def retrieve(self, request, *args, **kwargs):
         instance = self.get_object()
+        is_owner_or_admin = (
+            instance.course.teacher == request.user
+            or getattr(request.user, 'role', None) == 'admin'
+        )
+        if is_owner_or_admin:
+            serializer = QuizTeacherDetailSerializer(instance)
+            return Response({'success': True, 'data': serializer.data})
+
+        if not instance.is_published or instance.course.is_deleted or not instance.course.is_published:
+            return Response(
+                {'success': False, 'error': {'message': 'Quiz not found.'}},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        if getattr(request.user, 'role', None) == 'student':
+            from apps.enrollments.models import Enrollment
+            is_enrolled = Enrollment.objects.filter(
+                student=request.user, course=instance.course, is_active=True
+            ).exists()
+            if not is_enrolled:
+                return Response(
+                    {'success': False, 'error': {'message': 'You must be enrolled in this course to access this quiz.'}},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
         serializer = QuizDetailSerializer(instance)
         return Response({'success': True, 'data': serializer.data})
 
@@ -191,11 +219,23 @@ class QuizSubmitView(APIView):
 
     def post(self, request, quiz_id):
         try:
-            quiz = Quiz.objects.prefetch_related('questions').get(id=quiz_id, is_published=True)
+            quiz = Quiz.objects.select_related('course').prefetch_related('questions').get(
+                id=quiz_id,
+                is_published=True,
+                course__is_published=True,
+                course__is_deleted=False,
+            )
         except Quiz.DoesNotExist:
             return Response(
                 {'success': False, 'error': {'message': 'Quiz not found.'}},
                 status=status.HTTP_404_NOT_FOUND,
+            )
+
+        from apps.enrollments.models import Enrollment
+        if not Enrollment.objects.filter(student=request.user, course=quiz.course, is_active=True).exists():
+            return Response(
+                {'success': False, 'error': {'message': 'You must be enrolled in this course to submit this quiz.'}},
+                status=status.HTTP_403_FORBIDDEN,
             )
 
         # 3 attempts limit within 24 hours logic
@@ -268,18 +308,18 @@ class QuizSubmitView(APIView):
 
             # 5. Check for 'perfect_score' (100% on current quiz?) 
             # Or total 100% scores. The service handles the tally.
-            if score == total:
+            if total > 0 and score == total:
                 res = check_and_award_badge(request.user, 'perfect_score')
                 if res.get('awarded'): new_badges.append(res)
 
             # 6. Check for 'speed_demon'
             # (Threshold might be based on context_data like time_taken < 30s)
-            if score == total and time_taken < 60: # Under 1 minute
+            if total > 0 and score == total and time_taken < 60: # Under 1 minute
                 res = check_and_award_badge(request.user, 'speed_demon')
                 if res.get('awarded'): new_badges.append(res)
 
         except Exception as e:
-            print(f"Badge Award Error: {e}")
+            logger.warning("Badge Award Error: %s", e)
 
         return Response({
             'success': True,
@@ -301,10 +341,14 @@ class QuizAttemptsView(generics.ListAPIView):
     def get_queryset(self):
         quiz_id = self.kwargs['quiz_id']
         user = self.request.user
-        queryset = QuizAttempt.objects.filter(quiz_id=quiz_id).select_related('quiz')
+        queryset = QuizAttempt.objects.filter(quiz_id=quiz_id).select_related('quiz', 'quiz__course')
 
         if user.role == 'student':
             queryset = queryset.filter(student=user)
+        elif user.role == 'teacher':
+            queryset = queryset.filter(quiz__course__teacher=user)
+        elif user.role != 'admin':
+            return QuizAttempt.objects.none()
 
         return queryset.order_by('-completed_at')
 

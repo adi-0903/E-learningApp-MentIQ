@@ -2,8 +2,19 @@ import React from 'react';
 import './NotificationsPage.css';
 
 export function QuizResultPage({ result, onBack, onRetake }) {
+    if (!result) {
+        return (
+            <div className="premium-page-wrapper slide-up">
+                <div className="empty-state" style={{ textAlign: 'center', margin: '4rem auto' }}>
+                    <h3>No quiz result available.</h3>
+                    <button className="cyber-submit-btn" onClick={onBack}>RETURN TO COURSE</button>
+                </div>
+            </div>
+        );
+    }
+
     const score = result.percentage || 0;
-    const isPassed = result.passed;
+    const isPassed = Boolean(result.passed);
 
     return (
         <div className="premium-page-wrapper slide-up">

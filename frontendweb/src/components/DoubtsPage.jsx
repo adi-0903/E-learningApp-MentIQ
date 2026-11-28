@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import './DoubtsPage.css';
-import { Calendar, MessageSquare, Video, Clock, Bot, User, CheckCircle2, ChevronRight, Loader2 } from 'lucide-react';
+import { Calendar, MessageSquare, Video, Clock, CheckCircle2, Loader2 } from 'lucide-react';
 import api from '../api.js';
+import { extractApiError, extractList } from '../utils/helpers';
 
-export function DoubtsPage({ onBack, userRole }) {
+export function DoubtsPage({ userRole, userData }) {
     const isTeacher = userRole === 'teacher';
+    const aiChatStorageKey = userData?.id ? `mentiq_ai_chat_${userData.id}` : 'mentiq_ai_chat';
     const [selectedMentor, setSelectedMentor] = useState(null);
     const [bookingMode, setBookingMode] = useState(false);
     const [date, setDate] = useState('');
@@ -13,13 +15,31 @@ export function DoubtsPage({ onBack, userRole }) {
     const [mentors, setMentors] = useState([]);
     const [bookings, setBookings] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [statusBanner, setStatusBanner] = useState({ type: '', text: '' });
     
     // Chat State
     const [chatMode, setChatMode] = useState(false);
     const [chatHistory, setChatHistory] = useState([]);
+    const [aiChatHistory, setAiChatHistory] = useState(() => {
+        try {
+            const saved = sessionStorage.getItem(aiChatStorageKey);
+            return saved ? JSON.parse(saved) : [];
+        } catch {
+            return [];
+        }
+    });
     const [newMessage, setNewMessage] = useState('');
     const [sending, setSending] = useState(false);
+    const [chatError, setChatError] = useState('');
     const chatHistoryRef = React.useRef(null);
+
+    useEffect(() => {
+        try {
+            sessionStorage.setItem(aiChatStorageKey, JSON.stringify(aiChatHistory.slice(-40)));
+        } catch {
+            // Ignore sessionStorage quota issues
+        }
+    }, [aiChatHistory, aiChatStorageKey]);
 
     // Auto-scroll chat
     useEffect(() => {
@@ -58,28 +78,25 @@ export function DoubtsPage({ onBack, userRole }) {
             try {
                 if (isTeacher) {
                     const response = await api.get('teachers/bookings/');
-                    if (response.data && response.data.success) {
-                        setBookings(response.data.data);
-                    }
+                    setBookings(extractList(response));
                 } else {
                     const response = await api.get('students/my-teachers/');
-                    if (response.data && response.data.success) {
-                        const mappedTeachers = response.data.data.map(t => ({
-                            id: t.id,
-                            name: t.name,
-                            role: t.role === 'teacher' ? 'Course Instructor' : t.role,
-                            expertise: t.expertise,
-                            availability: t.availability,
-                            isOnline: t.is_ai ? true : Math.random() > 0.5,
-                            isAI: t.is_ai || false,
-                            image: t.image,
-                            rating: t.rating,
-                            reviews: t.reviews,
-                            phone_number: t.phone_number,
-                            subject: t.subject
-                        }));
-                        setMentors(mappedTeachers);
-                    }
+                    const teacherRows = extractList(response);
+                    const mappedTeachers = teacherRows.map(t => ({
+                        id: t.id,
+                        name: t.name,
+                        role: t.role === 'teacher' ? 'Course Instructor' : t.role,
+                        expertise: t.expertise || [],
+                        availability: t.availability,
+                        isOnline: Boolean(t.is_ai || t.is_online),
+                        isAI: t.is_ai || false,
+                        image: t.image,
+                        rating: t.rating,
+                        reviews: t.reviews,
+                        phone_number: t.phone_number,
+                        subject: t.subject
+                    }));
+                    setMentors(mappedTeachers);
                 }
             } catch (error) {
                 console.error("Error fetching data:", error);
@@ -106,52 +123,116 @@ export function DoubtsPage({ onBack, userRole }) {
                 topic: topic
             });
             if (response.data && response.data.success) {
-                alert(`Session booked with ${selectedMentor.name} for ${date} at ${time}. You will receive a notification shortly.`);
+                setStatusBanner({ type: 'success', text: `Session booked with ${selectedMentor.name} for ${date} at ${time}.` });
                 setBookingMode(false);
                 setSelectedMentor(null);
                 setDate('');
                 setTime('');
                 setTopic('');
             } else {
-                alert('Session booking failed. Please try again.');
+                setStatusBanner({ type: 'error', text: 'Session booking failed. Please try again.' });
             }
         } catch (error) {
             console.error('Error booking session:', error);
-            alert(error.response?.data?.error?.message || 'Failed to book session. Please try again later.');
+            setStatusBanner({ type: 'error', text: extractApiError(error, 'Failed to book session. Please try again later.') });
+        }
+    };
+
+    const handleConfirmSession = async (bookingId) => {
+        setStatusBanner({ type: '', text: '' });
+        try {
+            await api.patch(`teachers/bookings/${bookingId}/`, { status: 'confirmed' });
+            setBookings(prev => prev.map(b => b.id === bookingId ? { ...b, status: 'confirmed' } : b));
+            setStatusBanner({ type: 'success', text: 'Session confirmed. Student has been notified.' });
+        } catch (err) {
+            setStatusBanner({ type: 'error', text: extractApiError(err, 'Unable to confirm session right now.') });
         }
     };
 
     const handleOpenChat = async (mentor) => {
         setSelectedMentor(mentor);
+        setChatError('');
         setChatMode(true);
+
+        if (mentor.isAI) {
+            setChatHistory(
+                aiChatHistory.length > 0
+                    ? aiChatHistory
+                    : [{
+                        id: 'ai-welcome',
+                        sender: mentor.id,
+                        message: "Hi! I'm MentiQ AI Mentor. Ask me anything about your courses, concepts, or code!",
+                        created_at: new Date().toISOString(),
+                    }]
+            );
+            return;
+        }
+
         try {
             const response = await api.get(`students/messages/history/${mentor.id}/`);
-            if (response.data && response.data.success) {
-                setChatHistory(response.data.results || response.data.data || []);
-            }
+            setChatHistory(extractList(response));
         } catch (error) {
             console.error("Error fetching chat history:", error);
             setChatHistory([]);
+            setChatError(extractApiError(error, 'Failed to load chat history.'));
         }
     };
 
     const handleSendMessage = async (e) => {
         e.preventDefault();
-        if (!newMessage.trim()) return;
+        const trimmed = newMessage.trim();
+        if (!trimmed || !selectedMentor) return;
 
         setSending(true);
+        setChatError('');
+
+        if (selectedMentor.isAI) {
+            const userMsg = {
+                id: `user-${Date.now()}`,
+                sender: 'me',
+                message: trimmed,
+                created_at: new Date().toISOString(),
+            };
+            const baseHistory = [...chatHistory, userMsg];
+            setChatHistory(baseHistory);
+            setAiChatHistory(baseHistory);
+            setNewMessage('');
+
+            try {
+                const res = await api.post('ai/ask/', { query: trimmed, scope: 'global' });
+                const answer = res.data?.answer || 'I could not generate a response right now.';
+                const aiMsg = {
+                    id: `ai-${Date.now()}`,
+                    sender: selectedMentor.id,
+                    message: answer,
+                    created_at: new Date().toISOString(),
+                };
+                setChatHistory(prev => {
+                    const updated = [...prev, aiMsg];
+                    setAiChatHistory(updated);
+                    return updated;
+                });
+            } catch (error) {
+                console.error("Error asking AI mentor:", error);
+                setChatError(extractApiError(error, 'Failed to reach AI Mentor. Please try again.'));
+            } finally {
+                setSending(false);
+            }
+            return;
+        }
+
         try {
             const response = await api.post('students/messages/send/', {
                 receiver: selectedMentor.id,
-                message: newMessage
+                message: trimmed
             });
             if (response.data && response.data.success) {
-                setChatHistory([...chatHistory, response.data.data]);
+                setChatHistory(prev => [...prev, response.data.data]);
                 setNewMessage('');
             }
         } catch (error) {
             console.error("Error sending message:", error);
-            alert("Failed to send message. Please try again.");
+            setChatError(extractApiError(error, 'Failed to send message. Please try again.'));
         } finally {
             setSending(false);
         }
@@ -170,6 +251,13 @@ export function DoubtsPage({ onBack, userRole }) {
                     </p>
                 </div>
             </div>
+
+            {statusBanner.text && (
+                <div style={{ marginBottom: '1.25rem', padding: '0.85rem 1.2rem', borderRadius: '12px', background: statusBanner.type === 'error' ? 'rgba(239, 68, 68, 0.12)' : 'rgba(16, 185, 129, 0.12)', color: statusBanner.type === 'error' ? '#fca5a5' : '#6ee7b7', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>{statusBanner.text}</span>
+                    <button onClick={() => setStatusBanner({ type: '', text: '' })} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}>✕</button>
+                </div>
+            )}
 
             <div className="mentors-grid">
                 {loading ? (
@@ -224,11 +312,11 @@ export function DoubtsPage({ onBack, userRole }) {
 
                                 <div className="mentor-actions">
                                     {booking.status === 'pending' ? (
-                                        <button className="action-btn primary-action-btn" onClick={() => alert("Session confirmed. Notification sent to student.")}>
+                                        <button className="action-btn primary-action-btn" onClick={() => handleConfirmSession(booking.id)}>
                                             <CheckCircle2 size={18} /> Confirm Session
                                         </button>
                                     ) : (
-                                        <button className="action-btn primary-action-btn" onClick={() => window.open('https://meet.google.com/new', '_blank')}>
+                                        <button className="action-btn primary-action-btn" onClick={() => window.open('https://meet.google.com/new', '_blank', 'noopener,noreferrer')}>
                                             <Video size={18} /> Start Meeting
                                         </button>
                                     )}
@@ -283,8 +371,8 @@ export function DoubtsPage({ onBack, userRole }) {
                                         <button className="action-btn chat-btn" onClick={() => handleOpenChat(mentor)}>
                                             <MessageSquare size={18} /> CHAT NOW
                                         </button>
-                                        <button className="action-btn primary-action-btn" onClick={() => alert("Initiating Live Audio connection with MentIQ AI...")}>
-                                            <Video size={18} /> START LIVE AUDIO CALL
+                                        <button className="action-btn primary-action-btn" onClick={() => setStatusBanner({ type: 'info', text: 'Live AI voice calls are available on the mobile app; use Chat Now here for instant help.' })}>
+                                            <Video size={18} /> AI VOICE INFO
                                         </button>
                                     </>
                                 ) : (
@@ -356,6 +444,11 @@ export function DoubtsPage({ onBack, userRole }) {
                         </div>
 
                         <form className="chat-input-area" onSubmit={handleSendMessage}>
+                            {chatError && (
+                                <div style={{ width: '100%', color: '#fca5a5', fontSize: '0.8rem', marginBottom: '0.4rem' }}>
+                                    {chatError}
+                                </div>
+                            )}
                             <input 
                                 type="text" 
                                 placeholder="Type your message..." 

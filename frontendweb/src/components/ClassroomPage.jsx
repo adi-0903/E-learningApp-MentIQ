@@ -2,11 +2,14 @@ import React, { useState, useEffect, useRef } from 'react';
 import './ClassroomPage.css';
 import { CalendarCard } from './CalendarCard';
 import api, { API_URL } from '../api';
+import { extractApiError, extractList, isSafeHttpUrl, toSafeUrl } from '../utils/helpers';
 
-export function ClassroomPage({ onBack, userRole, userData }) {
+export function ClassroomPage({ userRole }) {
     const [liveClasses, setLiveClasses] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
+    const [isScheduling, setIsScheduling] = useState(false);
     const [joiningId, setJoiningId] = useState(null);
+    const [statusBanner, setStatusBanner] = useState({ type: '', text: '' });
 
     // Scheduling states
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -21,6 +24,7 @@ export function ClassroomPage({ onBack, userRole, userData }) {
     const [activeMeeting, setActiveMeeting] = useState(null); // {id, roomName, meetingUrl}
     const [isRecording, setIsRecording] = useState(false);
     const [recordingTime, setRecordingTime] = useState(0);
+    const [recordedChunkCount, setRecordedChunkCount] = useState(0);
     const [isUploading, setIsUploading] = useState(false);
     const mediaRecorderRef = useRef(null);
     const recordedChunksRef = useRef([]);
@@ -31,13 +35,10 @@ export function ClassroomPage({ onBack, userRole, userData }) {
         setIsLoading(true);
         try {
             const res = await api.get('live-classes/');
-            if (res.data && res.data.success) {
-                setLiveClasses(res.data.data);
-            } else if (res.data && res.data.results) {
-                setLiveClasses(res.data.results);
-            }
+            setLiveClasses(extractList(res));
         } catch (err) {
             console.error("Error fetching live classes:", err);
+            setStatusBanner({ type: 'error', text: extractApiError(err, 'Failed to load live classes.') });
         } finally {
             setIsLoading(false);
         }
@@ -45,12 +46,8 @@ export function ClassroomPage({ onBack, userRole, userData }) {
 
     const fetchTeacherCourses = async () => {
         try {
-            const res = await api.get('courses/');
-            if (res.data && res.data.success) {
-                setTeacherCourses(res.data.data);
-            } else if (res.data && res.data.results) {
-                setTeacherCourses(res.data.results);
-            }
+            const res = await api.get('teachers/courses/');
+            setTeacherCourses(extractList(res));
         } catch (err) {
             console.error("Error fetching courses", err);
         }
@@ -84,7 +81,10 @@ export function ClassroomPage({ onBack, userRole, userData }) {
             const res = await api.post(endpoint);
             if (res.data && res.data.success) {
                 const { room_name, meeting_url } = res.data.data;
-                // Open embedded meeting
+                if (!isSafeHttpUrl(meeting_url)) {
+                    setStatusBanner({ type: 'error', text: 'Invalid meeting URL returned by server.' });
+                    return;
+                }
                 setActiveMeeting({
                     id: liveClassObj.id,
                     roomName: room_name || liveClassObj.channel_name,
@@ -95,11 +95,11 @@ export function ClassroomPage({ onBack, userRole, userData }) {
                     fetchLiveClasses();
                 }
             } else {
-                alert("Could not process your request. Please try again later.");
+                setStatusBanner({ type: 'error', text: 'Could not process your request. Please try again later.' });
             }
         } catch (err) {
             console.error("Error connecting to live class:", err);
-            alert("Failed to connect to class.");
+            setStatusBanner({ type: 'error', text: extractApiError(err, 'Failed to connect to class.') });
         } finally {
             setJoiningId(null);
         }
@@ -112,40 +112,56 @@ export function ClassroomPage({ onBack, userRole, userData }) {
                 audio: true
             });
 
-            // Also capture microphone audio
             let audioStream;
             try {
                 audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-            } catch (e) {
+            } catch (_e) {
                 console.warn("Could not capture microphone audio, proceeding with display audio only.");
             }
 
-            // Merge display and mic audio into one stream
             const tracks = [...displayStream.getVideoTracks()];
-            if (audioStream) {
+            let audioCtx = null;
+
+            const hasDisplayAudio = displayStream.getAudioTracks().length > 0;
+            const hasMicAudio = Boolean(audioStream && audioStream.getAudioTracks().length > 0);
+
+            if (hasDisplayAudio && hasMicAudio && typeof AudioContext !== 'undefined') {
+                audioCtx = new AudioContext();
+                const dest = audioCtx.createMediaStreamDestination();
+                audioCtx.createMediaStreamSource(new MediaStream(displayStream.getAudioTracks())).connect(dest);
+                audioCtx.createMediaStreamSource(new MediaStream(audioStream.getAudioTracks())).connect(dest);
+                tracks.push(...dest.stream.getAudioTracks());
+            } else if (hasMicAudio) {
                 tracks.push(...audioStream.getAudioTracks());
-            }
-            // Also include display audio if captured
-            if (displayStream.getAudioTracks().length > 0) {
+            } else if (hasDisplayAudio) {
                 tracks.push(...displayStream.getAudioTracks());
             }
 
             const combinedStream = new MediaStream(tracks);
             streamRef.current = combinedStream;
 
-            const recorder = new MediaRecorder(combinedStream, {
-                mimeType: 'video/webm;codecs=vp9,opus'
-            });
+            const preferredMime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
+                .find((m) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported?.(m));
+            const recorder = preferredMime
+                ? new MediaRecorder(combinedStream, { mimeType: preferredMime })
+                : new MediaRecorder(combinedStream);
 
             recordedChunksRef.current = [];
+            setRecordedChunkCount(0);
 
             recorder.ondataavailable = (e) => {
-                if (e.data.size > 0) recordedChunksRef.current.push(e.data);
+                if (e.data.size > 0) {
+                    recordedChunksRef.current.push(e.data);
+                    setRecordedChunkCount(recordedChunksRef.current.length);
+                }
             };
 
             recorder.onstop = () => {
                 clearInterval(recordingTimerRef.current);
                 combinedStream.getTracks().forEach(t => t.stop());
+                displayStream.getTracks().forEach(t => t.stop());
+                audioStream?.getTracks().forEach(t => t.stop());
+                audioCtx?.close().catch(() => {});
             };
 
             // Stop recording if user stops screen share
@@ -166,7 +182,7 @@ export function ClassroomPage({ onBack, userRole, userData }) {
         } catch (err) {
             console.error("Failed to start recording:", err);
             if (err.name !== 'NotAllowedError') {
-                alert("Failed to start screen recording. Please allow screen sharing.");
+                setStatusBanner({ type: 'error', text: 'Failed to start screen recording. Please allow screen sharing.' });
             }
         }
     };
@@ -183,6 +199,7 @@ export function ClassroomPage({ onBack, userRole, userData }) {
         if (recordedChunksRef.current.length === 0 || !activeMeeting) return;
 
         setIsUploading(true);
+        setStatusBanner({ type: '', text: '' });
         try {
             const blob = new Blob(recordedChunksRef.current, { type: 'video/webm' });
             const formData = new FormData();
@@ -194,14 +211,15 @@ export function ClassroomPage({ onBack, userRole, userData }) {
             });
 
             if (res.data && res.data.success) {
-                alert("✅ Recording uploaded successfully! Students can now access it.");
+                setStatusBanner({ type: 'success', text: 'Recording uploaded successfully! Students can now access it.' });
                 recordedChunksRef.current = [];
+                setRecordedChunkCount(0);
             } else {
-                alert("Failed to upload recording.");
+                setStatusBanner({ type: 'error', text: 'Failed to upload recording.' });
             }
         } catch (err) {
             console.error("Upload error:", err);
-            alert("Failed to upload recording. You can try again.");
+            setStatusBanner({ type: 'error', text: extractApiError(err, 'Failed to upload recording. You can try again.') });
         } finally {
             setIsUploading(false);
         }
@@ -240,7 +258,8 @@ export function ClassroomPage({ onBack, userRole, userData }) {
 
     const handleScheduleClass = async (e) => {
         e.preventDefault();
-        setIsLoading(true);
+        setIsScheduling(true);
+        setStatusBanner({ type: '', text: '' });
         try {
             const datetime = new Date(`${newClassDate}T${newClassTime}`).toISOString();
             const payload = {
@@ -260,13 +279,14 @@ export function ClassroomPage({ onBack, userRole, userData }) {
                 setNewClassDate('');
                 setNewClassTime('');
                 setSelectedCourseId('');
+                setStatusBanner({ type: 'success', text: 'Live class scheduled successfully!' });
                 fetchLiveClasses();
             }
         } catch (err) {
             console.error("Error creating live class:", err);
-            alert("Failed to schedule class.");
+            setStatusBanner({ type: 'error', text: extractApiError(err, 'Failed to schedule class.') });
         } finally {
-            setIsLoading(false);
+            setIsScheduling(false);
         }
     };
 
@@ -289,7 +309,7 @@ export function ClassroomPage({ onBack, userRole, userData }) {
                         )}
                     </div>
                     <div className="meeting-toolbar-right">
-                        {userRole === 'teacher' && !isRecording && recordedChunksRef.current.length === 0 && (
+                        {userRole === 'teacher' && !isRecording && recordedChunkCount === 0 && (
                             <button className="toolbar-btn rec-btn" onClick={startRecording}>
                                 ⏺ Start Recording
                             </button>
@@ -299,7 +319,7 @@ export function ClassroomPage({ onBack, userRole, userData }) {
                                 ⏹ Stop Recording
                             </button>
                         )}
-                        {!isRecording && recordedChunksRef.current.length > 0 && (
+                        {!isRecording && recordedChunkCount > 0 && (
                             <>
                                 <button className="toolbar-btn upload-btn" onClick={uploadRecording} disabled={isUploading}>
                                     {isUploading ? '⏳ Uploading...' : '☁ Upload to Platform'}
@@ -316,6 +336,12 @@ export function ClassroomPage({ onBack, userRole, userData }) {
                 </div>
 
                 {/* Jitsi Iframe */}
+                {statusBanner.text && (
+                    <div style={{ margin: '0.75rem 1rem', padding: '0.75rem 1rem', borderRadius: '10px', background: statusBanner.type === 'error' ? 'rgba(239, 68, 68, 0.14)' : 'rgba(16, 185, 129, 0.14)', color: statusBanner.type === 'error' ? '#fca5a5' : '#6ee7b7', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span>{statusBanner.text}</span>
+                        <button onClick={() => setStatusBanner({ type: '', text: '' })} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}>✕</button>
+                    </div>
+                )}
                 <iframe
                     src={activeMeeting.meetingUrl}
                     className="jitsi-iframe"
@@ -344,6 +370,13 @@ export function ClassroomPage({ onBack, userRole, userData }) {
                     )}
                 </div>
             </div>
+
+            {statusBanner.text && (
+                <div style={{ marginBottom: '1rem', padding: '0.85rem 1.2rem', borderRadius: '12px', background: statusBanner.type === 'error' ? 'rgba(239, 68, 68, 0.12)' : 'rgba(16, 185, 129, 0.12)', color: statusBanner.type === 'error' ? '#fca5a5' : '#6ee7b7', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>{statusBanner.text}</span>
+                    <button onClick={() => setStatusBanner({ type: '', text: '' })} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}>✕</button>
+                </div>
+            )}
 
             {isLoading ? (
                 <div className="classroom-empty-container">
@@ -387,17 +420,20 @@ export function ClassroomPage({ onBack, userRole, userData }) {
                                         </div>
                                     </div>
 
-                                    {liveClass.recording_url && (
-                                        <a
-                                            href={liveClass.recording_url.startsWith('http') ? liveClass.recording_url : `${API_URL.split('/api/v1/')[0]}${liveClass.recording_url}`}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="recording-link"
-                                            onClick={(e) => e.stopPropagation()}
-                                        >
-                                            🎬 Watch Recording
-                                        </a>
-                                    )}
+                                    {(() => {
+                                        const safeRecUrl = toSafeUrl(liveClass.recording_url, API_URL.split('/api/v1/')[0]);
+                                        return safeRecUrl ? (
+                                            <a
+                                                href={safeRecUrl}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="recording-link"
+                                                onClick={(e) => e.stopPropagation()}
+                                            >
+                                                🎬 Watch Recording
+                                            </a>
+                                        ) : null;
+                                    })()}
 
                                     <button
                                         className={`join-btn-ultra ${(liveClass.status === 'ongoing' || liveClass.status === 'live') || (userRole === 'teacher' && liveClass.status === 'scheduled') ? 'active' : liveClass.status === 'ended' ? 'completed' : 'disabled'}`}
@@ -459,7 +495,9 @@ export function ClassroomPage({ onBack, userRole, userData }) {
 
                             <div className="modal-actions">
                                 <button type="button" className="premium-cancel-btn" onClick={() => setIsModalOpen(false)}>CANCEL</button>
-                                <button type="submit" className="premium-submit-btn">SCHEDULE NOW</button>
+                                <button type="submit" className="premium-submit-btn" disabled={isScheduling}>
+                                    {isScheduling ? 'SCHEDULING...' : 'SCHEDULE NOW'}
+                                </button>
                             </div>
                         </form>
                     </div>

@@ -29,4 +29,5 @@ class AttendanceRecord(TimeStampedModel):
 
     def __str__(self):
         status = "Present" if self.is_present else "Absent"
-        return f"{self.student.uid} - {self.session.date}: {status}"
+        identifier = self.student.student_id or self.student.email
+        return f"{identifier} - {self.session.date}: {status}"

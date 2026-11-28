@@ -2,97 +2,14 @@ import React, { useState, useEffect } from 'react';
 import { Users, BrainCircuit, Trophy, Eye, EyeOff } from 'lucide-react';
 import './LoginPage.css';
 import api from '../api.js';
+import { ONBOARDING_STEPS } from '../constants/onboarding';
+import { extractApiError } from '../utils/helpers';
 
-const ONBOARDING_STEPS = [
-    {
-        id: 1,
-        title: 'Step into the Future of Learning',
-        subtitle: 'Welcome to MentIQ. Experience a revolutionary way to learn and grow. Your personalized journey to excellence starts here.',
-        features: [
-            {
-                icon: <Users size={20} />,
-                title: 'Community Driven',
-                desc: 'Join thousands of learners worldwide.'
-            },
-            {
-                icon: <BrainCircuit size={20} />,
-                title: 'AI Companion',
-                desc: 'Get smart recommendations.'
-            }
-        ],
-        themeColor: 'teal',
-        graphicMain: '/Logo.png',
-        isPhoto: false,
-        floatLabel: 'Welcome Aboard',
-        floatColor: '#5eead4'
-    },
-    {
-        id: 2,
-        title: 'Expert Mentorship',
-        subtitle: 'Connect with world-class educators and mentors who are dedicated to your success and growth.',
-        features: [
-            {
-                icon: <Users size={20} />,
-                title: 'Live 1-on-1 Sessions',
-                desc: 'Book time with top industry experts.'
-            },
-            {
-                icon: <Users size={20} />,
-                title: 'Direct Messaging',
-                desc: 'Get unblocked quickly with real-time chat.'
-            }
-        ],
-        themeColor: 'indigo',
-        graphicMain: '/mentor_graphic.png',
-        isPhoto: true,
-        floatLabel: 'Top Mentors',
-        floatColor: '#a5b4fc'
-    },
-    {
-        id: 3,
-        title: 'AI-Powered Learning',
-        subtitle: 'Harness state-of-the-art AI to personalize your study path and accelerate learning beyond traditional methods.',
-        features: [
-            {
-                icon: <BrainCircuit size={20} />,
-                title: 'Smart Quizzes',
-                desc: 'Dynamically adjusted difficulty based on your skill.'
-            },
-            {
-                icon: <BrainCircuit size={20} />,
-                title: 'Instant Feedback',
-                desc: 'Code evaluation and essay grading in seconds.'
-            }
-        ],
-        themeColor: 'violet',
-        graphicMain: '/ai_graphic.png',
-        isPhoto: true,
-        floatLabel: 'AI Activated',
-        floatColor: '#d8b4fe'
-    },
-    {
-        id: 4,
-        title: 'Achieve Your Goals',
-        subtitle: 'Track your progress, earn verified certificates, and bloom into the best version of yourself.',
-        features: [
-            {
-                icon: <Trophy size={20} />,
-                title: 'Shareable Certificates',
-                desc: 'Add them directly to your LinkedIn profile.'
-            },
-            {
-                icon: <Trophy size={20} />,
-                title: 'Progress Tracking',
-                desc: 'Visualize your daily streaks and knowledge growth.'
-            }
-        ],
-        themeColor: 'crimson',
-        graphicMain: '/goals_graphic.png',
-        isPhoto: true,
-        floatLabel: 'Goal Achieved',
-        floatColor: '#fda4af'
-    }
-];
+const STEP_ICONS = {
+    users: <Users size={20} />,
+    brain: <BrainCircuit size={20} />,
+    trophy: <Trophy size={20} />,
+};
 
 export function LoginPage({ onBack }) {
     const [email, setEmail] = useState('');
@@ -122,26 +39,24 @@ export function LoginPage({ onBack }) {
         setErrorMsg('');
         setMsg('');
         try {
-            const response = await api.post('auth/login/', { 
-                email, 
+            const response = await api.post('auth/login/', {
+                email,
                 password,
-                remember_me: rememberMe 
+                remember_me: rememberMe,
             });
-            if (response.data && response.data.user) {
-                const userData = response.data;
+            const userData = response.data;
+            if (userData?.user && userData?.access) {
                 localStorage.setItem('accessToken', userData.access);
-                localStorage.setItem('refreshToken', userData.refresh);
+                if (userData.refresh) {
+                    localStorage.setItem('refreshToken', userData.refresh);
+                }
                 onBack(userData.user);
             } else {
-                onBack({ role: 'student', name: 'Student' });
+                setErrorMsg('Unexpected login response from server. Please try again.');
             }
         } catch (error) {
             if (error.response && error.response.data) {
-                const data = error.response.data;
-                if (data.detail) setErrorMsg(data.detail);
-                else if (data.message) setErrorMsg(data.message);
-                else if (data.non_field_errors) setErrorMsg(data.non_field_errors[0]);
-                else setErrorMsg('Invalid email or password. Please try again.');
+                setErrorMsg(extractApiError(error, 'Invalid email or password. Please try again.'));
             } else {
                 setErrorMsg('Network error. Is the backend running?');
             }
@@ -223,7 +138,7 @@ export function LoginPage({ onBack }) {
                             {step.features.map((feat, idx) => (
                                 <div className="login-ob-feature-row" key={idx}>
                                     <div className={`login-ob-feat-icon ${step.themeColor}`}>
-                                        {feat.icon}
+                                        {STEP_ICONS[feat.iconKey] || STEP_ICONS.users}
                                     </div>
                                     <div className="login-ob-feat-text">
                                         <h3>{feat.title}</h3>
@@ -291,7 +206,7 @@ export function LoginPage({ onBack }) {
                                         <span className="checkmark"></span>
                                         <span className="cb-text">Remember me</span>
                                     </label>
-                                    <a href="#" className="forgot-link" onClick={() => setForgotStep('identifier')}>Forgot password?</a>
+                                    <a href="#forgot" className="forgot-link" onClick={(e) => { e.preventDefault(); setErrorMsg(''); setMsg(''); setForgotStep('identifier'); }}>Forgot password?</a>
                                 </div>
 
                                 <button type="submit" className="premium-submit-btn" disabled={loading}>
@@ -320,7 +235,7 @@ export function LoginPage({ onBack }) {
                                 </button>
 
                                 <div className="login-footer-new">
-                                    <p><a href="#" onClick={() => setForgotStep(null)}>Back to Login</a></p>
+                                    <p><a href="#login" onClick={(e) => { e.preventDefault(); setErrorMsg(''); setMsg(''); setForgotStep(null); }}>Back to Login</a></p>
                                 </div>
                             </form>
                         </>
@@ -364,7 +279,7 @@ export function LoginPage({ onBack }) {
                                 </button>
 
                                 <div className="login-footer-new">
-                                    <p><a href="#" onClick={() => setForgotStep('identifier')}>Change Identifier</a></p>
+                                    <p><a href="#identifier" onClick={(e) => { e.preventDefault(); setErrorMsg(''); setMsg(''); setForgotStep('identifier'); }}>Change Identifier</a></p>
                                 </div>
                             </form>
                         </>

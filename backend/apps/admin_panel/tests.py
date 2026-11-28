@@ -147,3 +147,55 @@ class AdminAttendanceStudentSummaryTests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['count'], 1)
         self.assertEqual(response.data['data'][0]['email'], 'student1@mentiq.com')
+
+
+from django.test import override_settings
+
+
+@override_settings(SECURE_SSL_REDIRECT=False, ALLOWED_HOSTS=['*'])
+class AdminPanelQueryOptimizationTests(TestCase):
+    """Ensure admin overview endpoints avoid N+1 queries."""
+
+    def test_admin_course_attendance_quiz_lists_constant_queries(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from django.utils import timezone
+        from apps.quizzes.models import Quiz, QuizAttempt
+
+        admin = User.objects.create_user(
+            email='adm_opt@mentiq.com', password='Password123!', name='AdmOpt', role='admin'
+        )
+        teacher = User.objects.create_user(
+            email='tc_opt@mentiq.com', password='Password123!', name='TcOpt', role='teacher'
+        )
+        student = User.objects.create_user(
+            email='st_opt@mentiq.com', password='Password123!', name='StOpt', role='student'
+        )
+        for i in range(10):
+            c = Course.objects.create(
+                teacher=teacher, title=f'AdmCourse {i}', is_published=True, is_free=True
+            )
+            q = Quiz.objects.create(course=c, title=f'AdmQuiz {i}', passing_score=50)
+            QuizAttempt.objects.create(student=student, quiz=q, score=8, total_questions=10)
+            s = AttendanceSession.objects.create(
+                course=c, teacher=teacher, date=timezone.now().date(), start_time=timezone.now().time()
+            )
+            AttendanceRecord.objects.create(session=s, student=student, is_present=True)
+
+        client = APIClient()
+        client.force_authenticate(user=admin)
+
+        with CaptureQueriesContext(connection) as ctx_courses:
+            r1 = client.get('/api/v1/admin/courses/')
+        self.assertEqual(r1.status_code, status.HTTP_200_OK)
+        self.assertLessEqual(len(ctx_courses.captured_queries), 4)
+
+        with CaptureQueriesContext(connection) as ctx_att:
+            r2 = client.get('/api/v1/admin/attendance/')
+        self.assertEqual(r2.status_code, status.HTTP_200_OK)
+        self.assertLessEqual(len(ctx_att.captured_queries), 5)
+
+        with CaptureQueriesContext(connection) as ctx_quizzes:
+            r3 = client.get('/api/v1/admin/quizzes/')
+        self.assertEqual(r3.status_code, status.HTTP_200_OK)
+        self.assertLessEqual(len(ctx_quizzes.captured_queries), 14)

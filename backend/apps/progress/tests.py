@@ -383,3 +383,138 @@ class CheckAndAwardBadgeTests(TestCase):
         res = check_and_award_badge(self.student, 'first_quiz', {'quiz_completed': True})
         self.assertTrue(res['awarded'])
         self.assertEqual(res['badge_name'], 'Resilience Badge')
+
+
+# ─── Regression tests added for round-2 hardening ───────────────────────────
+
+from django.test import override_settings
+
+
+def _make_user_prog(email, role='student', name='User'):
+    return User.objects.create_user(
+        email=email, password='TestPass123!', name=name, role=role
+    )
+
+
+def _make_course_prog(teacher, title='Course', is_free=True, is_published=True):
+    from apps.courses.models import Course
+    return Course.objects.create(
+        teacher=teacher,
+        title=title,
+        description='desc',
+        category='mathematics',
+        level='beginner',
+        is_free=is_free,
+        is_published=is_published,
+        price=0.0,
+    )
+
+
+def _make_lesson_prog(course, title='Lesson', seq=1):
+    from apps.lessons.models import Lesson
+    return Lesson.objects.create(
+        course=course,
+        title=title,
+        file_type='video',
+        sequence_number=seq,
+    )
+
+
+def _enroll_prog(student, course):
+    from apps.enrollments.models import Enrollment
+    enrollment, _ = Enrollment.objects.get_or_create(
+        student=student, course=course,
+        defaults={'is_active': True},
+    )
+    return enrollment
+
+
+@override_settings(SECURE_SSL_REDIRECT=False, ALLOWED_HOSTS=['*'])
+class MarkLessonCompleteEnrollmentGateTest(TestCase):
+    """MarkLessonCompleteView must reject unenrolled students (issue #1 fix)."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.teacher = _make_user_prog('tc_prog@mentiq.com', role='teacher', name='TCProg')
+        self.student = _make_user_prog('st_prog@mentiq.com', role='student', name='STProg')
+        self.student2 = _make_user_prog('st_prog2@mentiq.com', role='student', name='STProg2')
+        self.course = _make_course_prog(self.teacher)
+        self.lesson = _make_lesson_prog(self.course)
+        self.url = '/api/v1/progress/complete/'
+
+    def test_enrolled_student_can_mark_complete(self):
+        _enroll_prog(self.student, self.course)
+        self.client.force_authenticate(user=self.student)
+        resp = self.client.post(self.url, {'lesson_id': str(self.lesson.id)}, format='json')
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertTrue(resp.data.get('success'))
+
+    def test_unenrolled_student_cannot_mark_complete(self):
+        """Regression for issue #1: unenrolled student must receive 403."""
+        self.client.force_authenticate(user=self.student2)
+        resp = self.client.post(self.url, {'lesson_id': str(self.lesson.id)}, format='json')
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_teacher_cannot_use_student_endpoint(self):
+        self.client.force_authenticate(user=self.teacher)
+        resp = self.client.post(self.url, {'lesson_id': str(self.lesson.id)}, format='json')
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_anonymous_user_rejected(self):
+        resp = self.client.post(self.url, {'lesson_id': str(self.lesson.id)}, format='json')
+        self.assertEqual(resp.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+@override_settings(SECURE_SSL_REDIRECT=False, ALLOWED_HOSTS=['*'])
+class AwardBadgeWhitelistTest(TestCase):
+    """AwardBadgeView must reject unknown criteria_type and non-students (issue #2 fix)."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.student = _make_user_prog('badge2_st@mentiq.com', role='student', name='BadgeSt2')
+        self.teacher = _make_user_prog('badge2_tc@mentiq.com', role='teacher', name='BadgeTc2')
+        self.url = '/api/v1/progress/badges/earn/'
+
+    def test_missing_criteria_type_returns_400(self):
+        self.client.force_authenticate(user=self.student)
+        resp = self.client.post(self.url, {}, format='json')
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_unknown_criteria_type_rejected(self):
+        """Regression for issue #2: cannot spoof arbitrary criteria."""
+        self.client.force_authenticate(user=self.student)
+        resp = self.client.post(self.url, {
+            'criteria_type': 'god_mode',
+            'context_data': {'current_value': 999999},
+        }, format='json')
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_teacher_cannot_earn_badge(self):
+        """AwardBadgeView now requires IsStudent."""
+        self.client.force_authenticate(user=self.teacher)
+        resp = self.client.post(self.url, {'criteria_type': 'first_quiz'}, format='json')
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_anonymous_rejected(self):
+        resp = self.client.post(self.url, {'criteria_type': 'first_quiz'}, format='json')
+        self.assertEqual(resp.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+class QuizPercentageBadgeTest(TestCase):
+    """Verify quiz_novice/warrior/master evaluate percentage (score / total_questions * 100)."""
+
+    def test_quiz_novice_awards_on_70_percent_10_question_quiz(self):
+        teacher = _make_user_prog('pct_tc@mentiq.com', role='teacher', name='PctTeacher')
+        student = _make_user_prog('pct_st@mentiq.com', role='student', name='PctStudent')
+        course = _make_course_prog(teacher, title='PctCourse')
+        quiz = Quiz.objects.create(course=course, title='PctQuiz', passing_score=60)
+        AchievementBadge.objects.create(
+            name='Pct Quiz Novice',
+            description='1 quiz >= 70%',
+            rarity='COMMON',
+            criteria_type='quiz_novice',
+            criteria_threshold=1,
+        )
+        QuizAttempt.objects.create(student=student, quiz=quiz, score=7, total_questions=10)
+        res = check_and_award_badge(student, 'quiz_novice')
+        self.assertTrue(res['awarded'])

@@ -1,10 +1,14 @@
 """
 Lesson views - CRUD, reorder, and course-scoped listing.
 """
+import logging
+from django.db.models import Q
 from rest_framework import generics, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+logger = logging.getLogger(__name__)
 
 from apps.core.pagination import StandardPagination
 from apps.core.permissions import IsTeacher, IsTeacherOrReadOnly
@@ -32,7 +36,21 @@ class CourseLessonsView(generics.ListCreateAPIView):
         return LessonListSerializer
 
     def get_queryset(self):
-        queryset = Lesson.objects.select_related('course').filter(is_deleted=False)
+        user = self.request.user
+        queryset = Lesson.objects.select_related('course').filter(
+            is_deleted=False, course__is_deleted=False
+        )
+        if user.role == 'student':
+            queryset = queryset.filter(
+                course__is_published=True,
+                course__enrollments__student=user,
+                course__enrollments__is_active=True,
+            ).distinct()
+        elif user.role == 'teacher':
+            queryset = queryset.filter(Q(course__teacher=user) | Q(course__is_published=True))
+        elif user.role != 'admin':
+            return Lesson.objects.none()
+
         course_id = self.request.query_params.get('course')
         if course_id:
             queryset = queryset.filter(course_id=course_id)
@@ -45,7 +63,7 @@ class CourseLessonsView(generics.ListCreateAPIView):
 
         # Trigger notifications for enrolled students
         try:
-            from apps.notifications.utils import create_notification
+            from apps.notifications.utils import bulk_create_notifications
             from apps.notifications.models import Notification
             from apps.users.models import User
             
@@ -63,16 +81,15 @@ class CourseLessonsView(generics.ListCreateAPIView):
                 'type': 'course'
             }
 
-            for student in students:
-                create_notification(
-                    user=student,
-                    title=title,
-                    body=body,
-                    notification_type=Notification.TypeChoices.COURSE,
-                    data=data
-                )
+            bulk_create_notifications(
+                students,
+                title=title,
+                body=body,
+                notification_type=Notification.TypeChoices.COURSE,
+                data=data,
+            )
         except Exception as e:
-            print(f"Lesson Notification Failure: {e}")
+            logger.warning("Lesson Notification Failure: %s", e)
 
         return Response({
             'success': True,
@@ -100,6 +117,22 @@ class LessonDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     def retrieve(self, request, *args, **kwargs):
         instance = self.get_object()
+        user = request.user
+        is_privileged = instance.course.teacher == user or getattr(user, 'role', None) == 'admin'
+        if not is_privileged:
+            if not instance.course.is_published or instance.course.is_deleted:
+                return Response(
+                    {'success': False, 'error': {'message': 'Lesson not found.'}},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            from apps.enrollments.models import Enrollment
+            if getattr(user, 'role', None) == 'student' and not Enrollment.objects.filter(
+                student=user, course=instance.course, is_active=True
+            ).exists():
+                return Response(
+                    {'success': False, 'error': {'message': 'You must be enrolled in this course to access lessons.'}},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
         serializer = LessonDetailSerializer(instance)
         return Response({'success': True, 'data': serializer.data})
 

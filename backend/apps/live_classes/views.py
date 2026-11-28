@@ -1,12 +1,17 @@
 """
 Live class views - Create, start, end, join, leave, chat.
 """
+import logging
+import os
 from django.conf import settings
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import generics, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+logger = logging.getLogger(__name__)
 
 from apps.core.pagination import StandardPagination
 from apps.core.permissions import IsStudent, IsTeacher
@@ -47,9 +52,15 @@ class LiveClassListCreateView(generics.ListCreateAPIView):
 
         if user.role == 'teacher':
             queryset = queryset.filter(teacher=user)
-        else:
-            # Students see scheduled and live classes
-            queryset = queryset.filter(status__in=['scheduled', 'live'])
+        elif user.role == 'student':
+            queryset = queryset.filter(
+                status__in=['scheduled', 'live']
+            ).filter(
+                Q(course__isnull=True)
+                | Q(course__enrollments__student=user, course__enrollments__is_active=True)
+            ).distinct()
+        elif user.role != 'admin':
+            return LiveClass.objects.none()
 
         status_filter = self.request.query_params.get('status')
         if status_filter:
@@ -69,16 +80,16 @@ class LiveClassListCreateView(generics.ListCreateAPIView):
 
         # 🔔 Notify enrolled students about the scheduled class
         try:
-            from apps.notifications.utils import create_notification
+            from apps.notifications.utils import bulk_create_notifications
             from apps.notifications.models import Notification
             from apps.users.models import User
-            
+
             if live_class.course:
                 students = User.objects.filter(
                     enrollments__course=live_class.course,
                     enrollments__is_active=True
                 ).distinct()
-                
+
                 title = f"Live Class Scheduled: {live_class.title}"
                 body = f"Get ready! A new live session is scheduled in {live_class.course.title}."
                 data = {
@@ -87,16 +98,15 @@ class LiveClassListCreateView(generics.ListCreateAPIView):
                     'type': 'live_class'
                 }
 
-                for student in students:
-                    create_notification(
-                        user=student,
-                        title=title,
-                        body=body,
-                        notification_type=Notification.TypeChoices.LIVE_CLASS,
-                        data=data
-                    )
+                bulk_create_notifications(
+                    students,
+                    title=title,
+                    body=body,
+                    notification_type=Notification.TypeChoices.LIVE_CLASS,
+                    data=data,
+                )
         except Exception as e:
-            print(f"Live Class Scheduled Notification Failure: {e}")
+            logger.warning("Live Class Scheduled Notification Failure: %s", e)
 
         return Response({
             'success': True,
@@ -116,7 +126,35 @@ class LiveClassDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     def retrieve(self, request, *args, **kwargs):
         instance = self.get_object()
+        user = request.user
+        if instance.teacher != user and getattr(user, 'role', None) != 'admin':
+            if instance.course and not Enrollment.objects.filter(
+                student=user, course=instance.course, is_active=True
+            ).exists():
+                return Response(
+                    {'success': False, 'error': {'message': 'You must be enrolled in this course.'}},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
         return Response({'success': True, 'data': LiveClassDetailSerializer(instance).data})
+
+    def update(self, request, *args, **kwargs):
+        instance = self.get_object()
+        if instance.teacher != request.user and getattr(request.user, 'role', None) != 'admin':
+            return Response(
+                {'success': False, 'error': {'message': 'Only the host teacher can update this live class.'}},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return super().update(request, *args, **kwargs)
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        if instance.teacher != request.user and getattr(request.user, 'role', None) != 'admin':
+            return Response(
+                {'success': False, 'error': {'message': 'Only the host teacher can delete this live class.'}},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        instance.delete()
+        return Response({'success': True, 'message': 'Live class deleted successfully.'})
 
 
 class StartLiveClassView(APIView):
@@ -135,16 +173,16 @@ class StartLiveClassView(APIView):
 
         # 🚀 Notify enrolled students that class is LIVE NOW
         try:
-            from apps.notifications.utils import create_notification
+            from apps.notifications.utils import bulk_create_notifications
             from apps.notifications.models import Notification
             from apps.users.models import User
-            
+
             if live_class.course:
                 students = User.objects.filter(
                     enrollments__course=live_class.course,
                     enrollments__is_active=True
                 ).distinct()
-                
+
                 title = f"🔴 Live Now: {live_class.title}"
                 body = f"Class has started in {live_class.course.title}. Click to join now!"
                 data = {
@@ -154,16 +192,15 @@ class StartLiveClassView(APIView):
                     'action': 'join'
                 }
 
-                for student in students:
-                    create_notification(
-                        user=student,
-                        title=title,
-                        body=body,
-                        notification_type=Notification.TypeChoices.LIVE_CLASS,
-                        data=data
-                    )
+                bulk_create_notifications(
+                    students,
+                    title=title,
+                    body=body,
+                    notification_type=Notification.TypeChoices.LIVE_CLASS,
+                    data=data,
+                )
         except Exception as e:
-            print(f"Live Class Started Notification Failure: {e}")
+            logger.warning("Live Class Started Notification Failure: %s", e)
 
         # Jitsi doesn't require server-side token generation for free public rooms
         # But we return the necessary config for the frontend to embed the jitsi frame
@@ -208,9 +245,18 @@ class JoinLiveClassView(APIView):
 
     def post(self, request, id):
         try:
-            live_class = LiveClass.objects.get(id=id, status='live')
+            live_class = LiveClass.objects.select_related('course').get(id=id, status='live')
         except LiveClass.DoesNotExist:
             return Response({'success': False, 'error': {'message': 'Class not live.'}}, status=404)
+
+        if live_class.teacher != request.user and getattr(request.user, 'role', None) != 'admin':
+            if live_class.course and not Enrollment.objects.filter(
+                student=request.user, course=live_class.course, is_active=True
+            ).exists():
+                return Response(
+                    {'success': False, 'error': {'message': 'You must be enrolled in this course to join.'}},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
 
         # Check capacity
         if live_class.participant_count >= live_class.max_participants:
@@ -398,6 +444,19 @@ class UploadRecordingView(APIView):
         if not recording_file:
             return Response({'success': False, 'error': {'message': 'No recording file provided.'}}, status=400)
 
+        allowed_exts = {'.webm', '.mp4', '.mkv', '.mov', '.avi'}
+        ext = os.path.splitext(recording_file.name or '')[1].lower()
+        if ext not in allowed_exts:
+            return Response(
+                {'success': False, 'error': {'message': 'Unsupported video format.'}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if getattr(recording_file, 'size', 0) > getattr(settings, 'MAX_UPLOAD_SIZE', 104857600):
+            return Response(
+                {'success': False, 'error': {'message': 'Recording file exceeds maximum upload size.'}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         from django.core.files.storage import default_storage
         file_path = f"recordings/{live_class.channel_name}/{recording_file.name}"
         saved_path = default_storage.save(file_path, recording_file)
@@ -413,16 +472,16 @@ class UploadRecordingView(APIView):
 
         # 📼 Notify enrolled students that recording is AVAILABLE
         try:
-            from apps.notifications.utils import create_notification
+            from apps.notifications.utils import bulk_create_notifications
             from apps.notifications.models import Notification
             from apps.users.models import User
-            
+
             if live_class.course:
                 students = User.objects.filter(
                     enrollments__course=live_class.course,
                     enrollments__is_active=True
                 ).distinct()
-                
+
                 title = f"📼 Recording Available: {live_class.title}"
                 body = f"Missed the live session? Recording for {live_class.title} is now available."
                 data = {
@@ -432,16 +491,15 @@ class UploadRecordingView(APIView):
                     'action': 'watch_recording'
                 }
 
-                for student in students:
-                    create_notification(
-                        user=student,
-                        title=title,
-                        body=body,
-                        notification_type=Notification.TypeChoices.COURSE,
-                        data=data
-                    )
+                bulk_create_notifications(
+                    students,
+                    title=title,
+                    body=body,
+                    notification_type=Notification.TypeChoices.COURSE,
+                    data=data,
+                )
         except Exception as e:
-            print(f"Live Class Recording Notification Failure: {e}")
+            logger.warning("Live Class Recording Notification Failure: %s", e)
 
         return Response({
             'success': True,

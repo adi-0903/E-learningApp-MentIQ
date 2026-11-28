@@ -1,14 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import ReactDOM from 'react-dom';
 import { ArrowLeft, Search, AlertTriangle, ChevronDown, ChevronUp, Bell, X, Send, Eye } from 'lucide-react';
 import api from '../api';
+import { PaginationBar } from '../components/PaginationBar';
+import { extractApiError, extractList, extractPaginationMeta, getAvatarFallback, paginateClientList } from '../utils/helpers';
 import './AdminUsers.css';
 import './AdminAttendance.css';
 
 export function AdminAttendance({ onBack }) {
     const [students, setStudents] = useState([]);
+    const [studentPage, setStudentPage] = useState(1);
     const [sessions, setSessions] = useState([]);
+    const [sessionPage, setSessionPage] = useState(1);
+    const [sessionMeta, setSessionMeta] = useState({ count: 0, hasNext: false, hasPrevious: false, totalPages: 1 });
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState('');
     const [search, setSearch] = useState('');
     const [activeTab, setActiveTab] = useState('students');
     const [expandedStudent, setExpandedStudent] = useState(null);
@@ -19,43 +25,56 @@ export function AdminAttendance({ onBack }) {
     const [alertMessage, setAlertMessage] = useState('');
     const [sendingAlert, setSendingAlert] = useState(false);
     const [alertSuccess, setAlertSuccess] = useState('');
+    const [alertError, setAlertError] = useState('');
 
-    useEffect(() => {
-        fetchData();
-    }, [search]);
-
-    const fetchData = async () => {
+    const fetchData = useCallback(async (signal, targetSessionPage = sessionPage) => {
         setLoading(true);
+        setLoadError('');
         try {
+            const encodedSearch = encodeURIComponent(search);
             const [studentsRes, sessionsRes] = await Promise.all([
-                api.get(`admin/attendance/students/?search=${search}`),
-                api.get(`admin/attendance/?search=${search}`)
+                api.get(`admin/attendance/students/?search=${encodedSearch}`, { signal }),
+                api.get(`admin/attendance/?search=${encodedSearch}&page=${targetSessionPage}`, { signal })
             ]);
 
             if (studentsRes.data?.success) {
                 setStudents(studentsRes.data.data || []);
             }
-            if (sessionsRes.data?.success) {
-                const sessData = sessionsRes.data.data;
-                setSessions(Array.isArray(sessData) ? sessData : sessData?.results || []);
-            }
+            const sessionList = extractList(sessionsRes);
+            setSessions(sessionList);
+            setSessionMeta(extractPaginationMeta(sessionsRes, sessionList.length));
         } catch (err) {
+            if (err.name === 'CanceledError' || err.code === 'ERR_CANCELED') return;
             console.error('Failed to load attendance data:', err);
+            setLoadError(extractApiError(err, 'Failed to load attendance data.'));
         } finally {
             setLoading(false);
         }
-    };
+    }, [search, sessionPage]);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => {
+            fetchData(controller.signal, sessionPage);
+        }, 250);
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+        };
+    }, [fetchData, sessionPage]);
 
     const openAlertModal = (student) => {
         setAlertTarget(student);
         setAlertMessage(`Dear ${student.name}, your attendance is currently at ${student.overall_percentage}%. Please ensure regular attendance to maintain academic standing.`);
         setAlertSuccess('');
+        setAlertError('');
         setShowAlertModal(true);
     };
 
     const handleSendAlert = async () => {
         if (!alertTarget) return;
         setSendingAlert(true);
+        setAlertError('');
         try {
             const res = await api.post('admin/attendance/alert/', {
                 student_id: alertTarget.student_id,
@@ -69,7 +88,7 @@ export function AdminAttendance({ onBack }) {
                 }, 2000);
             }
         } catch (err) {
-            alert('Failed to send alert.');
+            setAlertError(extractApiError(err, 'Failed to send alert.'));
         } finally {
             setSendingAlert(false);
         }
@@ -89,8 +108,9 @@ export function AdminAttendance({ onBack }) {
         return 'Critical';
     };
 
-    const totalSessions = sessions.length;
+    const totalSessions = sessionMeta.count || sessions.length;
     const lowAttendanceCount = students.filter(s => s.overall_percentage < 70 && s.total_records > 0).length;
+    const studentPagination = paginateClientList(students, studentPage, 20);
 
     return (
         <div className="admin-attendance-page">
@@ -109,13 +129,19 @@ export function AdminAttendance({ onBack }) {
                             type="text"
                             placeholder="Search by name, email, ID..."
                             value={search}
-                            onChange={(e) => setSearch(e.target.value)}
+                            onChange={(e) => { setSearch(e.target.value); setStudentPage(1); setSessionPage(1); }}
                         />
                     </div>
                 </div>
             </div>
 
             {/* Stats Cards */}
+            {loadError && (
+                <div className="admin-form-error" style={{ marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>{loadError}</span>
+                    <button type="button" className="admin-view-all-btn" onClick={() => fetchData(undefined, sessionPage)}>Retry</button>
+                </div>
+            )}
             <div className="att-stats-row">
                 <div className="att-stat-card">
                     <div className="att-stat-icon" style={{ background: 'rgba(124, 58, 237, 0.15)', color: '#a78bfa' }}>
@@ -184,13 +210,13 @@ export function AdminAttendance({ onBack }) {
                                     </td>
                                 </tr>
                             ) : (
-                                students.map((s) => (
+                                studentPagination.items.map((s) => (
                                     <React.Fragment key={s.student_id}>
                                         <tr className={`att-student-row ${expandedStudent === s.student_id ? 'expanded' : ''}`}>
                                             <td>
                                                 <div className="admin-table-user">
                                                     <img
-                                                        src={s.profile_image_url || `https://ui-avatars.com/api/?name=${encodeURIComponent(s.name)}&background=7c3aed&color=fff&bold=true`}
+                                                        src={s.profile_image_url || getAvatarFallback(s.name, '7c3aed')}
                                                         alt={s.name}
                                                     />
                                                     <div>
@@ -296,6 +322,16 @@ export function AdminAttendance({ onBack }) {
                             )}
                         </tbody>
                     </table>
+                    {!loading && students.length > 0 && (
+                        <PaginationBar
+                            page={studentPagination.page}
+                            totalPages={studentPagination.totalPages}
+                            hasNext={studentPagination.hasNext}
+                            hasPrevious={studentPagination.hasPrevious}
+                            totalCount={studentPagination.totalCount}
+                            onPageChange={setStudentPage}
+                        />
+                    )}
                 </div>
             )}
 
@@ -351,6 +387,14 @@ export function AdminAttendance({ onBack }) {
                             )}
                         </tbody>
                     </table>
+                    <PaginationBar
+                        page={sessionPage}
+                        totalPages={sessionMeta.totalPages}
+                        hasNext={sessionMeta.hasNext}
+                        hasPrevious={sessionMeta.hasPrevious}
+                        totalCount={sessionMeta.count}
+                        onPageChange={setSessionPage}
+                    />
                 </div>
             )}
 
@@ -371,7 +415,7 @@ export function AdminAttendance({ onBack }) {
                             {alertTarget && (
                                 <div className="att-alert-target-info">
                                     <img
-                                        src={alertTarget.profile_image_url || `https://ui-avatars.com/api/?name=${encodeURIComponent(alertTarget.name)}&background=7c3aed&color=fff&bold=true`}
+                                        src={alertTarget.profile_image_url || getAvatarFallback(alertTarget.name, '7c3aed')}
                                         alt={alertTarget.name}
                                     />
                                     <div>
@@ -391,6 +435,7 @@ export function AdminAttendance({ onBack }) {
                                     placeholder="Type your alert message..."
                                 />
                             </div>
+                            {alertError && <div className="admin-form-error">{alertError}</div>}
                             {alertSuccess && <div className="admin-form-success">{alertSuccess}</div>}
                             <button
                                 className="admin-form-submit att-send-alert-btn"

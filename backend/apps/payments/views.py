@@ -41,8 +41,19 @@ class CreateCheckoutView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
+        # ── Guard: already enrolled? ──────────────────────────────────────
+        existing = Enrollment.objects.filter(
+            student=request.user, course=course, is_active=True
+        ).first()
+        if existing:
+            return Response({
+                'success': True,
+                'message': 'You are already enrolled in this course.',
+                'data': {'enrolled': True},
+            })
+
         # Free course — enroll directly
-        if course.is_free:
+        if course.is_free or course.price == 0:
             enrollment, created = Enrollment.objects.get_or_create(
                 student=request.user, course=course,
                 defaults={'is_active': True},
@@ -57,9 +68,9 @@ class CreateCheckoutView(APIView):
                 defaults={'progress_percentage': 0},
             )
 
-            Payment.objects.create(
-                student=request.user, course=course,
-                amount=0, status='completed', payment_method='free',
+            Payment.objects.get_or_create(
+                student=request.user, course=course, payment_method='free',
+                defaults={'amount': 0, 'status': 'completed'},
             )
 
             return Response({
@@ -68,7 +79,7 @@ class CreateCheckoutView(APIView):
                 'data': {'enrolled': True},
             })
 
-        # Stripe checkout for paid courses
+        # Stripe checkout for paid courses (price > 0)
         try:
             import stripe
             stripe.api_key = settings.STRIPE_SECRET_KEY
@@ -95,14 +106,14 @@ class CreateCheckoutView(APIView):
                 },
             )
 
-            # Create pending payment record
+            # Create pending payment record — store session ID for webhook matching
             Payment.objects.create(
                 student=request.user,
                 course=course,
                 amount=course.price,
                 status='pending',
                 payment_method='stripe',
-                stripe_payment_intent_id=checkout_session.payment_intent or '',
+                stripe_payment_intent_id=checkout_session.id,  # session.id is always set
             )
 
             return Response({
@@ -152,18 +163,35 @@ class StripeWebhookView(APIView):
                 session = event['data']['object']
                 student_id = session['metadata']['student_id']
                 course_id = session['metadata']['course_id']
+                session_id = session.get('id', '')
 
-                # Update payment
+                # Update payment — match by session ID stored at checkout creation
                 payment = Payment.objects.filter(
-                    student_id=student_id,
-                    course_id=course_id,
+                    stripe_payment_intent_id=session_id,
                     status='pending',
                 ).first()
 
                 if payment:
                     payment.status = 'completed'
-                    payment.stripe_payment_intent_id = session.get('payment_intent', '')
+                    # Store the actual payment_intent if available
+                    payment.stripe_payment_intent_id = session.get('payment_intent') or session_id
                     payment.save()
+                else:
+                    # Fallback: match by student+course (handles legacy records)
+                    payment = Payment.objects.filter(
+                        student_id=student_id,
+                        course_id=course_id,
+                        status='pending',
+                    ).first()
+                    if payment:
+                        payment.status = 'completed'
+                        payment.stripe_payment_intent_id = session.get('payment_intent') or session_id
+                        payment.save()
+                    else:
+                        logger.warning(
+                            "Webhook: no pending Payment for session=%s student=%s course=%s",
+                            session_id, student_id, course_id,
+                        )
 
                 # Create enrollment
                 enrollment, _ = Enrollment.objects.get_or_create(

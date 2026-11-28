@@ -1,63 +1,127 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import './NotificationsPage.css'; // Reusing premium layouts
 import api from '../api';
+import { extractApiError } from '../utils/helpers';
+import { useInteractionTracker } from '../hooks/useInteractionTracker';
 
-export function QuizTakingPage({ quizId, onBack, onComplete }) {
+export function QuizTakingPage({ quizId, userRole, onBack, onComplete }) {
     const [quiz, setQuiz] = useState(null);
     const [questions, setQuestions] = useState([]);
     const [currentIndex, setCurrentIndex] = useState(0);
     const [answers, setAnswers] = useState({});
     const [isLoading, setIsLoading] = useState(true);
+    const [loadError, setLoadError] = useState('');
+    const [submitError, setSubmitError] = useState('');
+    const [confirmUnanswered, setConfirmUnanswered] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [timeLeft, setTimeLeft] = useState(0);
+    const totalSecondsRef = useRef(0);
+    const answersRef = useRef({});
     const timerRef = useRef(null);
+    const questionStartRef = useRef(0);
+
+    const tracker = useInteractionTracker({
+        screen: 'quiz_taking',
+        quizId: quizId || '',
+        enabled: userRole === 'student' && Boolean(quizId),
+    });
+
+    useEffect(() => {
+        questionStartRef.current = Date.now();
+    }, [currentIndex]);
+
+    useEffect(() => {
+        answersRef.current = answers;
+    }, [answers]);
 
     useEffect(() => {
         const fetchQuizData = async () => {
+            setIsLoading(true);
+            setLoadError('');
             try {
                 const res = await api.get(`quizzes/${quizId}/`);
 
                 if (res.data && res.data.success) {
                     const quizData = res.data.data;
                     setQuiz(quizData);
-                    setTimeLeft((quizData.duration || 30) * 60);
+                    const durationMins = quizData.duration || quizData.time_limit || 30;
+                    const totalSecs = durationMins * 60;
+                    totalSecondsRef.current = totalSecs;
+                    setTimeLeft(totalSecs);
 
-                    // The questions are nested inside the quiz detail response
                     const questionList = quizData.questions || [];
                     setQuestions(questionList);
                 }
-
             } catch (err) {
                 console.error("Error loading quiz:", err);
+                setLoadError(extractApiError(err, 'Failed to load quiz.'));
             } finally {
                 setIsLoading(false);
             }
         };
 
-        fetchQuizData();
+        if (quizId) fetchQuizData();
 
         return () => {
             if (timerRef.current) clearInterval(timerRef.current);
         };
     }, [quizId]);
 
-    useEffect(() => {
-        if (!isLoading && timeLeft > 0 && !isSubmitting) {
-            timerRef.current = setInterval(() => {
-                setTimeLeft(prev => {
-                    if (prev <= 1) {
-                        clearInterval(timerRef.current);
-                        handleSubmit(true);
-                        return 0;
-                    }
-                    return prev - 1;
-                });
-            }, 1000);
+    const submitAssessment = useCallback(async (isAuto = false) => {
+        if (isSubmitting) return;
+        const currentAnswers = answersRef.current;
+
+        const unanswered = questions.length - Object.keys(currentAnswers).length;
+        if (!isAuto && unanswered > 0 && !confirmUnanswered) {
+            setConfirmUnanswered(true);
+            return;
         }
+
+        setConfirmUnanswered(false);
+        setSubmitError('');
+        setIsSubmitting(true);
+        try {
+            const elapsed = Math.max(0, totalSecondsRef.current - timeLeft);
+            const res = await api.post(`quizzes/${quizId}/submit/`, {
+                answers: currentAnswers,
+                time_taken: elapsed,
+            });
+            if (res.data && res.data.success) {
+                onComplete(res.data.data);
+            }
+        } catch (err) {
+            console.error("Submission failed:", err);
+            setSubmitError(extractApiError(err, 'Failed to submit quiz. Please check your connection.'));
+        } finally {
+            setIsSubmitting(false);
+        }
+    }, [confirmUnanswered, isSubmitting, onComplete, questions.length, quizId, timeLeft]);
+
+    const submitRef = useRef(submitAssessment);
+    useEffect(() => {
+        submitRef.current = submitAssessment;
+    }, [submitAssessment]);
+
+    const isTimerActive = !isLoading && timeLeft > 0 && !isSubmitting;
+
+    useEffect(() => {
+        if (!isTimerActive) return undefined;
+
+        timerRef.current = setInterval(() => {
+            setTimeLeft(prev => {
+                if (prev <= 1) {
+                    clearInterval(timerRef.current);
+                    setTimeout(() => submitRef.current(true), 0);
+                    return 0;
+                }
+                return prev - 1;
+            });
+        }, 1000);
+
         return () => {
             if (timerRef.current) clearInterval(timerRef.current);
         };
-    }, [isLoading, timeLeft > 0, isSubmitting]);
+    }, [isTimerActive]);
 
     const formatTime = (seconds) => {
         const mins = Math.floor(seconds / 60);
@@ -65,33 +129,15 @@ export function QuizTakingPage({ quizId, onBack, onComplete }) {
         return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
     };
 
-    const handleOptionSelect = (questionId, optionValue) => {
+    const handleOptionSelect = useCallback((questionId, optionValue) => {
+        setConfirmUnanswered(false);
+        const alreadyAnswered = answersRef.current[questionId] !== undefined;
+        tracker.trackQuizAnswer({
+            timeSeconds: questionStartRef.current ? Math.round((Date.now() - questionStartRef.current) / 1000) : 0,
+            changed: alreadyAnswered,
+        });
         setAnswers(prev => ({ ...prev, [questionId]: optionValue }));
-    };
-
-    const handleSubmit = async (isAuto = false) => {
-        if (isSubmitting) return;
-
-        const unanswered = questions.length - Object.keys(answers).length;
-        if (!isAuto && unanswered > 0) {
-            if (!window.confirm(`You have ${unanswered} unanswered questions. Submit anyway?`)) {
-                return;
-            }
-        }
-
-        setIsSubmitting(true);
-        try {
-            const res = await api.post(`quizzes/${quizId}/submit/`, { answers });
-            if (res.data && res.data.success) {
-                onComplete(res.data.data);
-            }
-        } catch (err) {
-            console.error("Submission failed:", err);
-            alert("Failed to submit quiz. Please check your connection.");
-        } finally {
-            setIsSubmitting(false);
-        }
-    };
+    }, [tracker]);
 
     if (isLoading) {
         return (
@@ -108,7 +154,7 @@ export function QuizTakingPage({ quizId, onBack, onComplete }) {
         return (
             <div className="premium-page-wrapper">
                 <div className="empty-state">
-                    <h3>No questions found for this quiz.</h3>
+                    <h3>{loadError || 'No questions found for this quiz.'}</h3>
                     <button className="cyber-submit-btn" onClick={onBack}>GO BACK</button>
                 </div>
             </div>
@@ -204,6 +250,22 @@ export function QuizTakingPage({ quizId, onBack, onComplete }) {
                     })}
                 </div>
 
+                {submitError && (
+                    <div style={{ marginTop: '1.5rem', padding: '0.85rem 1.2rem', borderRadius: '12px', background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.35)', color: '#fca5a5' }}>
+                        {submitError}
+                    </div>
+                )}
+
+                {confirmUnanswered && (
+                    <div style={{ marginTop: '1.5rem', padding: '1rem 1.25rem', borderRadius: '14px', background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.35)', color: '#fde68a', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+                        <span>You have {questions.length - Object.keys(answers).length} unanswered question(s). Submit anyway?</span>
+                        <div style={{ display: 'flex', gap: '0.5rem' }}>
+                            <button type="button" onClick={() => setConfirmUnanswered(false)} style={{ padding: '6px 14px', borderRadius: '8px', background: 'rgba(255,255,255,0.08)', color: 'white', border: 'none', cursor: 'pointer' }}>Cancel</button>
+                            <button type="button" onClick={() => submitAssessment(true)} style={{ padding: '6px 14px', borderRadius: '8px', background: '#6366f1', color: 'white', border: 'none', fontWeight: 600, cursor: 'pointer' }}>Confirm Submit</button>
+                        </div>
+                    </div>
+                )}
+
                 <div className="quiz-footer" style={{ display: 'flex', justifyContent: 'space-between', marginTop: '4rem', paddingBottom: '4rem' }}>
                     <button
                         onClick={() => setCurrentIndex(prev => Math.max(0, prev - 1))}
@@ -216,7 +278,7 @@ export function QuizTakingPage({ quizId, onBack, onComplete }) {
                     {currentIndex === questions.length - 1 ? (
                         <button
                             className="cyber-submit-btn"
-                            onClick={() => handleSubmit(false)}
+                            onClick={() => submitAssessment(false)}
                             disabled={isSubmitting}
                         >
                             {isSubmitting ? 'TRANSMITTING...' : 'SUBMIT ASSESSMENT'}

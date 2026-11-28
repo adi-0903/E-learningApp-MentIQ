@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { parentAPI } from '../api';
 import './ParentDashboard.css';
 import { AIAssistantCard } from './AIAssistantCard';
 import { KnowledgeGraphCard } from './KnowledgeGraphCard';
-import { Users, RefreshCcw, UserPlus, Layout, FileText, BookOpen, Activity, ChevronRight, User as UserIcon, Award, ShieldCheck } from 'lucide-react';
+import { extractApiError, extractList } from '../utils/helpers';
+import { Users, RefreshCcw, UserPlus, Layout, FileText, BookOpen, Activity, Award, ShieldCheck } from 'lucide-react';
 
 export const ParentDashboard = ({ userData }) => {
     const [children, setChildren] = useState([]);
@@ -11,15 +12,28 @@ export const ParentDashboard = ({ userData }) => {
     const [profile, setProfile] = useState(null);
     const [studentIdInput, setStudentIdInput] = useState('');
     const [linkRequests, setLinkRequests] = useState([]);
+    const [linkFeedback, setLinkFeedback] = useState({ type: '', text: '' });
     const [selectedChild, setSelectedChild] = useState(null);
     const [reports, setReports] = useState([]);
     const [courses, setCourses] = useState([]);
+    const selectedChildRef = useRef(null);
 
-    useEffect(() => {
-        fetchData();
+    const handleViewReports = useCallback(async (student) => {
+        setSelectedChild(student);
+        selectedChildRef.current = student;
+        try {
+            const [reportsData, coursesData] = await Promise.all([
+                parentAPI.getChildReports(student.id),
+                parentAPI.getChildCourses(student.id)
+            ]);
+            setReports(extractList(reportsData));
+            setCourses(extractList(coursesData));
+        } catch (err) {
+            console.error('Failed to fetch child data:', err);
+        }
     }, []);
 
-    const fetchData = async () => {
+    const fetchData = useCallback(async () => {
         setIsLoading(true);
         try {
             const [profileData, childrenData, requestsData] = await Promise.all([
@@ -31,8 +45,8 @@ export const ParentDashboard = ({ userData }) => {
             setChildren(childrenData);
             setLinkRequests(requestsData);
             
-            // Auto-select first child if available
-            if (childrenData.length > 0 && !selectedChild) {
+            // Auto-select first child if available and none currently selected
+            if (childrenData.length > 0 && !selectedChildRef.current) {
                 handleViewReports(childrenData[0]);
             }
         } catch (err) {
@@ -40,34 +54,24 @@ export const ParentDashboard = ({ userData }) => {
         } finally {
             setIsLoading(false);
         }
-    };
+    }, [handleViewReports]);
 
     const handleLinkRequest = async (e) => {
         e.preventDefault();
+        setLinkFeedback({ type: '', text: '' });
         try {
-            await parentAPI.requestLink(studentIdInput);
+            await parentAPI.requestLink(studentIdInput.trim());
             setStudentIdInput('');
-            const requests = await parentAPI.getLinkRequests();
-            setLinkRequests(requests);
-            alert('Guardian Link request sent successfully!');
+            await fetchData();
+            setLinkFeedback({ type: 'success', text: 'Student linked successfully!' });
         } catch (err) {
-            alert(err.response?.data?.error || 'Failed to send link request');
+            setLinkFeedback({ type: 'error', text: extractApiError(err, 'Failed to send link request') });
         }
     };
 
-    const handleViewReports = async (student) => {
-        setSelectedChild(student);
-        try {
-            const [reportsData, coursesData] = await Promise.all([
-                parentAPI.getChildReports(student.id),
-                parentAPI.getChildCourses(student.id)
-            ]);
-            setReports(reportsData);
-            setCourses(coursesData.data || []);
-        } catch (err) {
-            console.error('Failed to fetch child data:', err);
-        }
-    };
+    useEffect(() => {
+        fetchData();
+    }, [fetchData]);
 
     if (isLoading && !profile) {
         return (
@@ -124,7 +128,7 @@ export const ParentDashboard = ({ userData }) => {
                                         onClick={() => handleViewReports(child)}
                                     >
                                         <div className="child-mini-avatar">
-                                            {child.profile_image ? <img src={child.profile_image} alt={child.name} /> : <span>{child.name[0]}</span>}
+                                            {child.profile_image ? <img src={child.profile_image} alt={child.name} /> : <span>{(child.name || 'S')[0].toUpperCase()}</span>}
                                         </div>
                                         <div className="child-mini-info">
                                             <span className="c-name">{child.name}</span>
@@ -152,6 +156,11 @@ export const ParentDashboard = ({ userData }) => {
                             />
                             <button type="submit">LINK STUDENT</button>
                         </form>
+                        {linkFeedback.text && (
+                            <p style={{ marginTop: '0.6rem', fontSize: '0.82rem', color: linkFeedback.type === 'error' ? '#fca5a5' : '#6ee7b7' }}>
+                                {linkFeedback.text}
+                            </p>
+                        )}
                         {linkRequests.length > 0 && (
                             <div className="requests-preview">
                                 {linkRequests.slice(0, 2).map(req => (
@@ -175,7 +184,7 @@ export const ParentDashboard = ({ userData }) => {
                                     <div className="strip-avatar-wrapper">
                                         <div className="strip-avatar-glow"></div>
                                         <div className="strip-avatar">
-                                            {selectedChild.profile_image ? <img src={selectedChild.profile_image} alt={selectedChild.name} /> : <span>{selectedChild.name[0]}</span>}
+                                            {selectedChild.profile_image ? <img src={selectedChild.profile_image} alt={selectedChild.name} /> : <span>{(selectedChild.name || 'S')[0].toUpperCase()}</span>}
                                         </div>
                                     </div>
                                     <div className="strip-info">
@@ -242,17 +251,17 @@ export const ParentDashboard = ({ userData }) => {
                                             <div className="report-metrics-row">
                                                 <div className="metric">
                                                     <div className="metric-header">
-                                                        <span>Focus Level</span>
-                                                        <span className="m-val">85%</span>
+                                                        <span>Attendance Rate</span>
+                                                        <span className="m-val">{Math.round(selectedChild.latest_stats?.attendance_rate || 0)}%</span>
                                                     </div>
-                                                    <div className="metric-bar"><div className="fill" style={{width: '85%'}}></div></div>
+                                                    <div className="metric-bar"><div className="fill" style={{width: `${Math.min(100, Math.round(selectedChild.latest_stats?.attendance_rate || 0))}%`}}></div></div>
                                                 </div>
                                                 <div className="metric">
                                                     <div className="metric-header">
-                                                        <span>Retention Rate</span>
-                                                        <span className="m-val">72%</span>
+                                                        <span>Quiz Mastery</span>
+                                                        <span className="m-val">{Math.round(selectedChild.latest_stats?.average_quiz_score || 0)}%</span>
                                                     </div>
-                                                    <div className="metric-bar"><div className="fill" style={{width: '72%', background: 'var(--accent-gold)'}}></div></div>
+                                                    <div className="metric-bar"><div className="fill" style={{width: `${Math.min(100, Math.round(selectedChild.latest_stats?.average_quiz_score || 0))}%`, background: 'var(--accent-gold)'}}></div></div>
                                                 </div>
                                             </div>
                                         </div>

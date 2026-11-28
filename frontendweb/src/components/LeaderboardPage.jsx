@@ -1,10 +1,10 @@
-import React, { useState, useEffect } from 'react';
-import axios from 'axios';
-import { API_URL } from '../api';
+import React, { useState, useEffect, useCallback } from 'react';
+import { badgeAPI } from '../api';
+import { extractList } from '../utils/helpers';
 import './LeaderboardPage.css';
 
 /**
- * LeaderboardPage Component - Displays student rankings with Recharts visualization
+ * LeaderboardPage Component - Displays student rankings
  */
 const LeaderboardPage = () => {
     const [leaderboard, setLeaderboard] = useState([]);
@@ -13,24 +13,11 @@ const LeaderboardPage = () => {
     const [scope, setScope] = useState('global');
     const [timeframe, setTimeframe] = useState('all_time');
 
-    useEffect(() => {
-        fetchLeaderboard();
-    }, [scope, timeframe]);
-
-    const fetchLeaderboard = async () => {
+    const fetchLeaderboard = useCallback(async () => {
         try {
             setLoading(true);
-            const token = localStorage.getItem('accessToken');
-            const response = await axios.get(
-                `${API_URL}progress/leaderboard/?scope=${scope}&timeframe=${timeframe}`,
-                {
-                    headers: {
-                        'Authorization': `Bearer ${token}`
-                    }
-                }
-            );
-            
-            setLeaderboard(response.data || []);
+            const data = await badgeAPI.getLeaderboard(scope, timeframe);
+            setLeaderboard(extractList(data));
             setError(null);
         } catch (err) {
             console.error('Error fetching leaderboard:', err);
@@ -38,7 +25,11 @@ const LeaderboardPage = () => {
         } finally {
             setLoading(false);
         }
-    };
+    }, [scope, timeframe]);
+
+    useEffect(() => {
+        fetchLeaderboard();
+    }, [fetchLeaderboard]);
 
     // Get top 3 for podium
     const topThree = leaderboard.slice(0, 3);
@@ -171,8 +162,8 @@ const LeaderboardPage = () => {
                         {topThree[1] && (
                             <div className="podium-position position-2">
                                 <div className="medal">🥈</div>
-                                <div className="avatar">{topThree[1].student_name.charAt(0)}</div>
-                                <h3>{topThree[1].student_name}</h3>
+                                <div className="avatar">{(topThree[1].student_name || 'S').charAt(0).toUpperCase()}</div>
+                                <h3>{topThree[1].student_name || 'Student'}</h3>
                                 <p className="score">{topThree[1].score} pts</p>
                                 <p className="stats">
                                     {topThree[1].total_badges} badges • {topThree[1].rare_badges} rare
@@ -186,8 +177,8 @@ const LeaderboardPage = () => {
                             <div className="podium-position position-1">
                                 <div className="crown">👑</div>
                                 <div className="medal">🥇</div>
-                                <div className="avatar">{topThree[0].student_name.charAt(0)}</div>
-                                <h3>{topThree[0].student_name}</h3>
+                                <div className="avatar">{(topThree[0].student_name || 'S').charAt(0).toUpperCase()}</div>
+                                <h3>{topThree[0].student_name || 'Student'}</h3>
                                 <p className="score">{topThree[0].score} pts</p>
                                 <p className="stats">
                                     {topThree[0].total_badges} badges • {topThree[0].rare_badges} rare
@@ -200,8 +191,8 @@ const LeaderboardPage = () => {
                         {topThree[2] && (
                             <div className="podium-position position-3">
                                 <div className="medal">🥉</div>
-                                <div className="avatar">{topThree[2].student_name.charAt(0)}</div>
-                                <h3>{topThree[2].student_name}</h3>
+                                <div className="avatar">{(topThree[2].student_name || 'S').charAt(0).toUpperCase()}</div>
+                                <h3>{topThree[2].student_name || 'Student'}</h3>
                                 <p className="score">{topThree[2].score} pts</p>
                                 <p className="stats">
                                     {topThree[2].total_badges} badges • {topThree[2].rare_badges} rare
@@ -230,9 +221,9 @@ const LeaderboardPage = () => {
                                         <td className="rank">#{index + 4}</td>
                                         <td className="student-name">
                                             <div className="student-avatar">
-                                                {entry.student_name.charAt(0)}
+                                                {(entry.student_name || 'S').charAt(0).toUpperCase()}
                                             </div>
-                                            {entry.student_name}
+                                            {entry.student_name || 'Student'}
                                         </td>
                                         <td className="badges-count">{entry.total_badges}</td>
                                         <td className="rare-count">

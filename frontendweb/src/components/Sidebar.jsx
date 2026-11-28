@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Crown, ChevronLeft, ChevronRight, Bell, User, Settings } from 'lucide-react';
+import { Crown, ChevronLeft, ChevronRight, User } from 'lucide-react';
 import './Sidebar.css';
 
 export function Sidebar({ onOpenContact, onGoHome, onOpenCourses, onOpenClassroom, onOpenDoubts, onLogout, currentPage, userRole, onOpenAdminTeachers, onOpenAdminStudents, onOpenAdminCourses, onOpenAdminAnnouncements, onOpenAdminPremium, onOpenAdminAttendance, onOpenAdminParents, onOpenBadges, onOpenLeaderboard, onOpenParents, userData }) {

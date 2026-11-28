@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import './ContactUsPage.css';
+import api from '../api';
+import { extractApiError } from '../utils/helpers';
 import {
     ArrowLeft,
     Mail,
@@ -10,8 +12,6 @@ import {
     Github,
     Twitter,
     Linkedin,
-    Globe,
-    Clock,
     ShieldCheck
 } from 'lucide-react';
 
@@ -25,6 +25,7 @@ export const ContactUsPage = ({ onBack, userData }) => {
 
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [submitted, setSubmitted] = useState(false);
+    const [errorMsg, setErrorMsg] = useState('');
 
     useEffect(() => {
         if (userData) {
@@ -41,13 +42,18 @@ export const ContactUsPage = ({ onBack, userData }) => {
         setFormData(prev => ({ ...prev, [name]: value }));
     };
 
-    const handleSubmit = (e) => {
+    const handleSubmit = async (e) => {
         e.preventDefault();
         setIsSubmitting(true);
+        setErrorMsg('');
 
-        // Simulate API call
-        setTimeout(() => {
-            setIsSubmitting(false);
+        try {
+            await api.post('emails/contact/', {
+                name: formData.name.trim(),
+                email: formData.email.trim(),
+                subject: formData.subject,
+                message: formData.message.trim(),
+            });
             setSubmitted(true);
             setFormData({
                 name: userData?.full_name || userData?.name || '',
@@ -55,10 +61,13 @@ export const ContactUsPage = ({ onBack, userData }) => {
                 subject: '',
                 message: ''
             });
-
-            // Reset success message after 5 seconds
             setTimeout(() => setSubmitted(false), 5000);
-        }, 1500);
+        } catch (err) {
+            console.error('Failed to submit contact form:', err);
+            setErrorMsg(extractApiError(err, 'Failed to send your message. Please try again.'));
+        } finally {
+            setIsSubmitting(false);
+        }
     };
 
     return (
@@ -119,9 +128,9 @@ export const ContactUsPage = ({ onBack, userData }) => {
                     <div className="social-connect">
                         <h3>Follow Us</h3>
                         <div className="social-links">
-                            <a href="#" className="social-icon"><Github size={18} /></a>
-                            <a href="#" className="social-icon"><Twitter size={18} /></a>
-                            <a href="#" className="social-icon"><Linkedin size={18} /></a>
+                            <a href="https://github.com" target="_blank" rel="noopener noreferrer" aria-label="GitHub" className="social-icon"><Github size={18} /></a>
+                            <a href="https://twitter.com" target="_blank" rel="noopener noreferrer" aria-label="Twitter" className="social-icon"><Twitter size={18} /></a>
+                            <a href="https://linkedin.com" target="_blank" rel="noopener noreferrer" aria-label="LinkedIn" className="social-icon"><Linkedin size={18} /></a>
                         </div>
                     </div>
                 </div>
@@ -216,6 +225,11 @@ export const ContactUsPage = ({ onBack, userData }) => {
                             )}
                         </button>
 
+                        {errorMsg && (
+                            <p style={{ color: '#fca5a5', background: 'rgba(239, 68, 68, 0.12)', padding: '0.75rem', borderRadius: '10px', marginBottom: '1rem', fontSize: '0.9rem' }}>
+                                {errorMsg}
+                            </p>
+                        )}
                         {submitted && (
                             <p className="success-text fade-in">Thank you! We'll get back to you shortly.</p>
                         )}

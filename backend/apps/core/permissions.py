@@ -76,6 +76,18 @@ class IsAdmin(BasePermission):
         )
 
 
+class IsAdminOrStaff(BasePermission):
+    """Allows access to role='admin' or Django staff users."""
+    message = 'Only admins can perform this action.'
+
+    def has_permission(self, request, view):
+        return bool(
+            request.user
+            and request.user.is_authenticated
+            and (request.user.role == 'admin' or request.user.is_staff)
+        )
+
+
 class IsAdminOrTeacher(BasePermission):
     """Allows access to admins and teachers."""
     message = 'Only admins or teachers can perform this action.'
