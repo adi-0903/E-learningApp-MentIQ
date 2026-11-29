@@ -60,6 +60,7 @@ import { StudentDashboard } from '../components/StudentDashboard';
 import { AssignmentsPage } from '../components/AssignmentsPage';
 import { CourseCatalogPage } from '../components/CourseCatalogPage';
 import { QuizzesPage } from '../components/QuizzesPage';
+import { ClassroomPage } from '../components/ClassroomPage';
 
 describe('Component verification suite', () => {
     beforeEach(() => {
@@ -616,5 +617,51 @@ describe('Component verification suite', () => {
                 is_priority: true,
             });
         });
+    });
+
+    it('ClassroomPage shows only recorded lectures for Free plan and unlocks live sessions for Pro plan', async () => {
+        const onUpgrade = vi.fn();
+        apiMocks.get.mockImplementation((url) => {
+            if (url === 'live-classes/') {
+                return Promise.resolve({
+                    data: {
+                        data: [
+                            { id: 'live-1', title: 'Live Bootcamp', status: 'live', scheduled_at: '2026-12-01T10:00:00Z' },
+                            { id: 'rec-1', title: 'Python Recording Replay', status: 'ended', recording_url: 'https://cdn.mentiq.test/rec.mp4', scheduled_at: '2026-11-20T10:00:00Z' },
+                        ],
+                    },
+                });
+            }
+            return Promise.resolve({ data: { success: true, data: {} } });
+        });
+
+        const { rerender } = render(
+            <ClassroomPage
+                userRole="student"
+                userData={{
+                    id: 'stu-free',
+                    role: 'student',
+                    entitlements: { tier: 'free', plan_name: 'Free Plan', live_classes_access: false },
+                }}
+                onUpgrade={onUpgrade}
+            />
+        );
+
+        expect(await screen.findByText('Python Recording Replay')).toBeInTheDocument();
+        expect(screen.getByText('Recorded Lectures Included • Live Lectures Locked')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Join Live/i })).not.toBeInTheDocument();
+
+        rerender(
+            <ClassroomPage
+                userRole="student"
+                userData={{
+                    id: 'stu-pro',
+                    role: 'student',
+                    entitlements: { tier: 'pro', plan_name: 'MentiQ Pro', live_classes_access: true },
+                }}
+                onUpgrade={onUpgrade}
+            />
+        );
+        expect(await screen.findByRole('button', { name: /Join Live/i })).toBeInTheDocument();
     });
 });

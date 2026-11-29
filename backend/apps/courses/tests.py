@@ -341,3 +341,35 @@ class CourseListQueryOptimizationTests(TestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         # Pagination count + main annotated select should stay constant (<= 4 queries for 12 courses)
         self.assertLessEqual(len(ctx.captured_queries), 4)
+
+
+class SeedProfessorDemoCommandTests(TestCase):
+    """Ensure seed_professor_demo populates courses, video lectures, assignments & quizzes idempotently."""
+
+    def test_seed_professor_demo_command_is_idempotent(self):
+        from django.core.management import call_command
+        from apps.assignments.models import Assignment
+        from apps.lessons.models import Lesson
+        from apps.live_classes.models import LiveClass
+        from apps.quizzes.models import Quiz
+
+        student = User.objects.create_user(
+            email='demo_st@mentiq.com',
+            password='Password123!',
+            name='Demo Student',
+            role='student',
+        )
+
+        call_command('seed_professor_demo')
+        self.assertEqual(Course.objects.count(), 8)
+        self.assertEqual(Lesson.objects.filter(file_type='video').count(), 32)
+        self.assertEqual(Assignment.objects.count(), 16)
+        self.assertEqual(Quiz.objects.count(), 8)
+        self.assertEqual(LiveClass.objects.filter(status='ended').count(), 8)
+        self.assertEqual(student.enrollments.filter(is_active=True).count(), 3)
+
+        # Running a second time must remain strictly idempotent
+        call_command('seed_professor_demo')
+        self.assertEqual(Course.objects.count(), 8)
+        self.assertEqual(Lesson.objects.filter(file_type='video').count(), 32)
+        self.assertEqual(Assignment.objects.count(), 16)

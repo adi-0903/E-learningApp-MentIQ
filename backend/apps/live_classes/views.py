@@ -53,8 +53,16 @@ class LiveClassListCreateView(generics.ListCreateAPIView):
         if user.role == 'teacher':
             queryset = queryset.filter(teacher=user)
         elif user.role == 'student':
+            from apps.payments.entitlements import get_user_entitlements
+
+            entitlements = get_user_entitlements(user)
+            allowed_statuses = (
+                ['scheduled', 'live', 'ended']
+                if entitlements.get('live_classes_access')
+                else ['ended']
+            )
             queryset = queryset.filter(
-                status__in=['scheduled', 'live']
+                status__in=allowed_statuses
             ).filter(
                 Q(course__isnull=True)
                 | Q(course__enrollments__student=user, course__enrollments__is_active=True)
@@ -127,6 +135,18 @@ class LiveClassDetailView(generics.RetrieveUpdateDestroyAPIView):
     def retrieve(self, request, *args, **kwargs):
         instance = self.get_object()
         user = request.user
+        if getattr(user, 'role', None) == 'student':
+            from apps.payments.entitlements import get_user_entitlements, require_feature_response
+
+            if not get_user_entitlements(user).get('live_classes_access') and instance.status != 'ended':
+                denied = require_feature_response(
+                    user,
+                    'live_classes_access',
+                    'Live lectures are not available on your current plan. You can only access recorded lectures.',
+                )
+                if denied is not None:
+                    return denied
+
         if instance.teacher != user and getattr(user, 'role', None) != 'admin':
             if instance.course and not Enrollment.objects.filter(
                 student=user, course=instance.course, is_active=True

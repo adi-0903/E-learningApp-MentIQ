@@ -104,6 +104,8 @@ export function ClassroomPage({ userRole, userData, onUpgrade }) {
     const recordingTimerRef = useRef(null);
     const streamRef = useRef(null);
     const upcomingSectionRef = useRef(null);
+    const recordingsSectionRef = useRef(null);
+    const isRecordedOnlyMode = userRole !== 'teacher' && (!hasLiveAccess || liveUpgradeLocked);
 
     const fetchLiveClasses = async () => {
         setIsLoading(true);
@@ -407,22 +409,23 @@ export function ClassroomPage({ userRole, userData, onUpgrade }) {
     }, [liveClasses, selectedCategory]);
 
     const upcomingList = useMemo(
-        () => filteredClasses.filter((c) => c.status !== 'ended').slice(0, 3),
-        [filteredClasses]
+        () => (isRecordedOnlyMode ? [] : filteredClasses.filter((c) => c.status !== 'ended').slice(0, 3)),
+        [filteredClasses, isRecordedOnlyMode]
     );
 
     const activeLiveSession = useMemo(() => {
+        if (isRecordedOnlyMode) return null;
         const live = filteredClasses.find((c) => c.status === 'live' || c.status === 'ongoing');
         if (live) return live;
         return filteredClasses.find((c) => c.status === 'scheduled') || null;
-    }, [filteredClasses]);
+    }, [filteredClasses, isRecordedOnlyMode]);
 
     const recentRecordings = useMemo(
-        () =>
-            liveClasses
-                .filter((c) => c.recording_url || c.status === 'ended')
-                .slice(0, 3),
-        [liveClasses]
+        () => {
+            const list = filteredClasses.filter((c) => c.recording_url || c.status === 'ended');
+            return isRecordedOnlyMode ? list : list.slice(0, 3);
+        },
+        [filteredClasses, isRecordedOnlyMode]
     );
 
     const attendanceRate = Math.min(100, Math.max(0, Math.round(Number(studentStats?.attendance_percentage ?? 0))));
@@ -499,14 +502,16 @@ export function ClassroomPage({ userRole, userData, onUpgrade }) {
                 </div>
             )}
 
-            {userRole !== 'teacher' && (!hasLiveAccess || liveUpgradeLocked) && (
+            {isRecordedOnlyMode && (
                 <UpgradeLockCard
                     compact
-                    title="Interactive Live Classes Require Pro or Ultimate"
-                    description={`Your current plan (${planName}) does not include live classes. Upgrade to MentiQ Pro or Ultimate to join live interactive classrooms.`}
+                    title="Recorded Lectures Included • Live Lectures Locked"
+                    description={`Your current plan (${planName}) lets you watch recorded lectures only. Upgrade to MentiQ Pro or Ultimate to attend live interactive sessions.`}
                     requiredPlan="Pro or Ultimate"
                     ctaLabel="Upgrade to Pro"
                     onUpgrade={onUpgrade}
+                    secondaryLabel="Watch Recordings"
+                    onSecondaryAction={() => recordingsSectionRef.current?.scrollIntoView({ behavior: 'smooth' })}
                 />
             )}
 
@@ -520,24 +525,28 @@ export function ClassroomPage({ userRole, userData, onUpgrade }) {
                     <div className="lc-hero-content">
                         <span className="lc-live-badge">
                             <span className="lc-live-dot" />
-                            <span>LIVE NOW</span>
+                            <span>{isRecordedOnlyMode ? 'RECORDED LECTURES' : 'LIVE NOW'}</span>
                         </span>
                         <h1 className="lc-hero-title">
-                            Live Classes
+                            {isRecordedOnlyMode ? 'Recorded Lectures' : 'Live Classes'}
                             <span>
                                 Learn from the <span className="lc-accent">Best!</span>
                             </span>
                         </h1>
                         <p className="lc-hero-sub">
-                            Join interactive live sessions, ask questions and level up your skills.
+                            {isRecordedOnlyMode
+                                ? 'Revisit recorded sessions anytime. Live classes require MentiQ Pro or Ultimate.'
+                                : 'Join interactive live sessions, ask questions and level up your skills.'}
                         </p>
                         <div className="lc-hero-actions">
                             <button
                                 type="button"
                                 className="lc-hero-cta"
-                                onClick={() => upcomingSectionRef.current?.scrollIntoView({ behavior: 'smooth' })}
+                                onClick={() =>
+                                    (isRecordedOnlyMode ? recordingsSectionRef : upcomingSectionRef).current?.scrollIntoView({ behavior: 'smooth' })
+                                }
                             >
-                                <span>Explore Schedule</span>
+                                <span>{isRecordedOnlyMode ? 'Browse Recordings' : 'Explore Schedule'}</span>
                                 <ArrowRight size={15} />
                             </button>
                             {userRole === 'teacher' && (
@@ -563,14 +572,23 @@ export function ClassroomPage({ userRole, userData, onUpgrade }) {
                         <button
                             type="button"
                             className="lc-link-btn"
-                            onClick={() => setSelectedCategory('all')}
+                            onClick={() => (isRecordedOnlyMode ? onUpgrade?.() : setSelectedCategory('all'))}
                         >
-                            <span>View All</span>
+                            <span>{isRecordedOnlyMode ? 'Unlock Live' : 'View All'}</span>
                             <ArrowRight size={13} />
                         </button>
                     </div>
 
-                    {isLoading ? (
+                    {isRecordedOnlyMode ? (
+                        <div className="lc-empty-box">
+                            <p>Live lectures are locked on {planName}. You can watch recorded lectures below.</p>
+                            {onUpgrade && (
+                                <button type="button" className="lc-mini-purple-btn" onClick={onUpgrade}>
+                                    Upgrade for Live Classes
+                                </button>
+                            )}
+                        </div>
+                    ) : isLoading ? (
                         <div className="lc-loading-inline">Syncing live schedule...</div>
                     ) : upcomingList.length === 0 ? (
                         <div className="lc-empty-box">
@@ -695,7 +713,11 @@ export function ClassroomPage({ userRole, userData, onUpgrade }) {
                         </span>
                     </div>
 
-                    {activeLiveSession ? (
+                    {isRecordedOnlyMode ? (
+                        <div className="lc-empty-box">
+                            <p>Live streaming sessions are reserved for MentiQ Pro &amp; Ultimate students.</p>
+                        </div>
+                    ) : activeLiveSession ? (
                         <div className="lc-featured-body">
                             <div className="lc-featured-main">
                                 <div className="lc-featured-thumb">
@@ -807,11 +829,11 @@ export function ClassroomPage({ userRole, userData, onUpgrade }) {
                 </div>
 
                 {/* Recent Recordings */}
-                <div className="lc-card lc-recordings-card">
+                <div className="lc-card lc-recordings-card" ref={recordingsSectionRef}>
                     <div className="lc-card-head">
                         <div className="lc-card-head-title">
                             <PlayCircle size={17} className="lc-head-icon" />
-                            <h2>Recent Recordings</h2>
+                            <h2>{isRecordedOnlyMode ? 'Recorded Lectures' : 'Recent Recordings'}</h2>
                         </div>
                         <button type="button" className="lc-link-btn" onClick={() => setSelectedCategory('all')}>
                             <span>View All</span>

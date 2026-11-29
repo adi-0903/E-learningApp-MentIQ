@@ -68,6 +68,7 @@ export function StudentDashboard({
     onUpgrade,
 }) {
     const hasAiAccess = hasFeatureAccess(userData, 'ai_tutor_access');
+    const hasLiveAccess = hasFeatureAccess(userData, 'live_classes_access');
     const [aiUpgradeLocked, setAiUpgradeLocked] = useState(false);
     const [dashboardData, setDashboardData] = useState(null);
     const [liveClasses, setLiveClasses] = useState([]);
@@ -404,9 +405,16 @@ export function StudentDashboard({
                             </button>
                         </div>
 
-                        {liveClasses.length > 0 ? (
+                        {!hasLiveAccess ? (
+                            <div className="sd-empty-mini">
+                                <span>Live lectures require Pro or Ultimate. Recorded lectures are available in Classroom.</span>
+                                <button type="button" className="sd-link-btn" onClick={() => onOpenClassroom?.()}>
+                                    Recorded Lectures
+                                </button>
+                            </div>
+                        ) : liveClasses.filter((cls) => cls.status !== 'ended').length > 0 ? (
                             <div className="sd-classes-list">
-                                {liveClasses.map((cls) => (
+                                {liveClasses.filter((cls) => cls.status !== 'ended').map((cls) => (
                                     <div className="sd-class-row" key={cls.id}>
                                         <div className="sd-class-avatar">
                                             {(cls.teacher_name || 'M').charAt(0).toUpperCase()}

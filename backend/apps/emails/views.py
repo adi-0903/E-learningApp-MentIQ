@@ -43,7 +43,13 @@ class ContactFormView(APIView):
             if blocked:
                 return blocked
 
-        serializer = ContactMessageSerializer(data=request.data)
+        payload = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+        if not payload.get('sender_name') and payload.get('name'):
+            payload['sender_name'] = payload['name']
+        if not payload.get('sender_email') and payload.get('email'):
+            payload['sender_email'] = payload['email']
+
+        serializer = ContactMessageSerializer(data=payload)
         if not serializer.is_valid():
             return Response(
                 {'success': False, 'errors': serializer.errors},
