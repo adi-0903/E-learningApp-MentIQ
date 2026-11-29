@@ -5,17 +5,31 @@ export const API_URL = RAW_API_URL.endsWith('/') ? RAW_API_URL : `${RAW_API_URL}
 
 const api = axios.create({
     baseURL: API_URL,
+    timeout: 15000,
     headers: {
         'Content-Type': 'application/json',
     },
 });
 
-// Attach the API auth token automatically to all outgoing requests
+const GET_CACHE_TTL_MS = 12000;
+const getResponseCache = new Map();
+const inFlightGets = new Map();
+
+export function clearApiCache() {
+    getResponseCache.clear();
+    inFlightGets.clear();
+}
+
+// Attach the API auth token automatically and clear cached reads on mutations
 api.interceptors.request.use(
     (config) => {
         const token = localStorage.getItem('accessToken');
         if (token) {
             config.headers['Authorization'] = `Bearer ${token}`; // Connect login credentials/auth key
+        }
+        const method = (config.method || 'get').toLowerCase();
+        if (method !== 'get') {
+            clearApiCache();
         }
         return config;
     },
@@ -28,6 +42,7 @@ api.interceptors.request.use(
 let refreshPromise = null;
 
 function expireSession() {
+    clearApiCache();
     localStorage.removeItem('accessToken');
     localStorage.removeItem('refreshToken');
     window.dispatchEvent(new CustomEvent('auth:session_expired'));
@@ -84,6 +99,34 @@ api.interceptors.response.use(
         return Promise.reject(error);
     }
 );
+
+if (typeof api.get === 'function') {
+    const rawGet = api.get.bind(api);
+    api.get = (url, config = {}) => {
+        if (config?.skipCache || config?.params || config?.responseType) {
+            return rawGet(url, config);
+        }
+        const tokenKey = localStorage.getItem('accessToken') || 'anon';
+        const cacheKey = `${tokenKey}:${url}`;
+        const cached = getResponseCache.get(cacheKey);
+        if (cached && Date.now() - cached.ts < GET_CACHE_TTL_MS) {
+            return Promise.resolve(cached.res);
+        }
+        if (inFlightGets.has(cacheKey)) {
+            return inFlightGets.get(cacheKey);
+        }
+        const reqPromise = rawGet(url, config)
+            .then((res) => {
+                getResponseCache.set(cacheKey, { res, ts: Date.now() });
+                return res;
+            })
+            .finally(() => {
+                inFlightGets.delete(cacheKey);
+            });
+        inFlightGets.set(cacheKey, reqPromise);
+        return reqPromise;
+    };
+}
 
 export default api;
 

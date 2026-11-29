@@ -1,10 +1,14 @@
 .main-content {
     flex-grow: 1;
-    padding: 2.5rem 4rem;
-    background: linear-gradient(135deg, #1e1533 0%, #120c1f 100%);
+    padding: 1.5rem 2.25rem;
+    background:
+        radial-gradient(circle at 84% 10%, rgba(99, 102, 241, 0.28), transparent 40%),
+        radial-gradient(circle at 48% 44%, rgba(139, 92, 246, 0.14), transparent 46%),
+        radial-gradient(circle at 16% 84%, rgba(56, 189, 248, 0.14), transparent 42%),
+        linear-gradient(145deg, #060a1e 0%, #090f2d 55%, #0e153d 100%);
     display: flex;
     flex-direction: column;
-    gap: 2rem;
+    gap: 1.5rem;
     overflow-y: auto;
 }
 

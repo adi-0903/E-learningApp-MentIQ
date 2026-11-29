@@ -1,0 +1,919 @@
+/* =========================================================
+   Redesigned Student Dashboard (Exact Reference Proportions)
+   ========================================================= */
+
+.sd-shell {
+    display: flex;
+    flex-direction: column;
+    gap: 1.15rem;
+    padding: 0.25rem 0 1.5rem;
+    color: #f8fafc;
+}
+
+/* ── Outer Workspace Grid: Left Main Column + Right Rail ─── */
+.sd-workspace-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 305px;
+    gap: 1.15rem;
+    align-items: stretch;
+}
+
+.sd-main-col {
+    display: flex;
+    flex-direction: column;
+    gap: 1.15rem;
+    min-width: 0;
+}
+
+.sd-hero-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.8fr) 215px;
+    gap: 1rem;
+    align-items: stretch;
+}
+
+/* ── Hero Banner (with AI 3D Books & Cap Artwork) ────────── */
+.sd-hero-banner {
+    position: relative;
+    border-radius: 20px;
+    padding: 1.45rem 1.85rem;
+    background:
+        linear-gradient(90deg, rgba(13, 21, 68, 0.96) 0%, rgba(20, 35, 110, 0.82) 44%, rgba(28, 42, 130, 0.16) 72%, rgba(28, 42, 130, 0.02) 100%),
+        url('/auth-hero-bg.jpg') right 46% / cover no-repeat;
+    border: 1px solid rgba(129, 140, 248, 0.24);
+    box-shadow: 0 18px 40px rgba(8, 12, 36, 0.45);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    overflow: hidden;
+    min-height: 224px;
+}
+
+.sd-hero-content {
+    position: relative;
+    z-index: 2;
+    max-width: 65%;
+}
+
+.sd-hero-greeting {
+    display: inline-block;
+    font-size: 0.88rem;
+    color: #dbeafe;
+    margin-bottom: 0.4rem;
+    font-weight: 500;
+}
+
+.sd-hero-title {
+    margin: 0 0 0.45rem 0;
+    font-size: clamp(1.6rem, 2.25vw, 2.05rem);
+    line-height: 1.12;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    color: #ffffff;
+}
+
+.sd-hero-accent {
+    background: linear-gradient(90deg, #93c5fd 0%, #e9d5ff 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+}
+
+.sd-hero-sub {
+    margin: 0 0 1.05rem 0;
+    font-size: 0.86rem;
+    color: rgba(226, 232, 240, 0.88);
+}
+
+.sd-hero-cta {
+    border: none;
+    border-radius: 999px;
+    padding: 0.65rem 1.2rem;
+    background: linear-gradient(90deg, #7c3aed 0%, #4f46e5 100%);
+    color: #ffffff;
+    font-size: 0.84rem;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    cursor: pointer;
+    box-shadow: 0 10px 22px rgba(15, 23, 42, 0.35);
+    transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.sd-hero-cta:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 14px 28px rgba(79, 70, 229, 0.45);
+}
+
+.sd-hero-visual {
+    position: relative;
+    width: 90px;
+    height: 90px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-right: 1rem;
+    flex-shrink: 0;
+}
+
+.sd-hero-play-card {
+    width: 58px;
+    height: 58px;
+    border-radius: 17px;
+    background: linear-gradient(145deg, rgba(56, 189, 248, 0.92), rgba(99, 102, 241, 0.92));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 14px 30px rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    backdrop-filter: blur(8px);
+}
+
+/* ── KPI Stack ───────────────────────────────────────────── */
+.sd-kpi-stack {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.65rem;
+}
+
+.sd-kpi-card {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.72rem 0.9rem;
+    border-radius: 15px;
+    background: linear-gradient(145deg, rgba(22, 31, 74, 0.52), rgba(11, 16, 42, 0.42));
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    backdrop-filter: blur(22px) saturate(150%);
+    -webkit-backdrop-filter: blur(22px) saturate(150%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 14px 32px rgba(3, 6, 22, 0.38);
+}
+
+.sd-kpi-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.sd-kpi-icon.violet {
+    background: rgba(124, 58, 237, 0.22);
+    color: #c4b5fd;
+}
+
+.sd-kpi-icon.amber {
+    background: rgba(245, 158, 11, 0.18);
+    color: #fbbf24;
+}
+
+.sd-kpi-icon.flame {
+    background: rgba(249, 115, 22, 0.18);
+    color: #fb923c;
+}
+
+.sd-kpi-value {
+    font-size: 1.18rem;
+    font-weight: 800;
+    color: #ffffff;
+    line-height: 1.1;
+}
+
+.sd-kpi-label {
+    font-size: 0.72rem;
+    color: #94a3b8;
+}
+
+/* ── Right Rail: Calendar + Upcoming Classes ─────────────── */
+.sd-right-rail {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 1rem;
+}
+
+.sd-panel {
+    background: linear-gradient(145deg, rgba(22, 31, 74, 0.5), rgba(11, 16, 42, 0.4));
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 18px;
+    padding: 0.95rem 1.05rem;
+    backdrop-filter: blur(22px) saturate(150%);
+    -webkit-backdrop-filter: blur(22px) saturate(150%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 16px 36px rgba(3, 6, 22, 0.42);
+}
+
+.sd-panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 0.7rem;
+}
+
+.sd-panel-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.9rem;
+    font-weight: 700;
+    color: #f8fafc;
+}
+
+.sd-title-icon {
+    color: #60a5fa;
+}
+
+.sd-title-icon.amber {
+    color: #fbbf24;
+}
+
+.sd-link-btn {
+    background: none;
+    border: none;
+    color: #a5b4fc;
+    font-size: 0.75rem;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    cursor: pointer;
+    padding: 0;
+}
+
+.sd-link-btn:hover {
+    color: #ffffff;
+}
+
+/* ── Calendar ────────────────────────────────────────────── */
+.sd-cal-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: #e2e8f0;
+    margin-bottom: 0.45rem;
+}
+
+.sd-cal-nav button {
+    background: rgba(255, 255, 255, 0.06);
+    border: none;
+    color: #cbd5e1;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.sd-cal-weekdays,
+.sd-cal-grid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    text-align: center;
+    gap: 0.15rem;
+}
+
+.sd-cal-weekdays span {
+    font-size: 0.66rem;
+    color: #64748b;
+    padding-bottom: 0.2rem;
+}
+
+.sd-cal-day {
+    font-size: 0.72rem;
+    padding: 0.24rem 0;
+    border-radius: 6px;
+    color: #e2e8f0;
+}
+
+.sd-cal-day.muted {
+    color: #475569;
+}
+
+.sd-cal-day.today {
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    color: #ffffff;
+    font-weight: 700;
+}
+
+.sd-cal-next-event {
+    margin-top: 0.65rem;
+    padding: 0.55rem 0.7rem;
+    border-radius: 11px;
+    background: linear-gradient(90deg, rgba(79, 70, 229, 0.28), rgba(124, 58, 237, 0.2));
+    border: 1px solid rgba(129, 140, 248, 0.28);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.55rem;
+    color: #c7d2fe;
+}
+
+.sd-cal-next-copy {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.sd-cal-next-copy strong {
+    font-size: 0.75rem;
+    color: #ffffff;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sd-cal-next-copy span {
+    font-size: 0.66rem;
+    color: #cbd5e1;
+}
+
+/* ── Upcoming Classes ────────────────────────────────────── */
+.sd-classes-panel {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.sd-classes-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.sd-class-row {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.42rem 0.5rem;
+    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.035);
+}
+
+.sd-class-avatar {
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.72rem;
+    font-weight: 700;
+    flex-shrink: 0;
+}
+
+.sd-class-info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.sd-class-info strong {
+    font-size: 0.77rem;
+    color: #f8fafc;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sd-class-info span {
+    font-size: 0.67rem;
+    color: #94a3b8;
+}
+
+.sd-join-btn {
+    border: none;
+    border-radius: 8px;
+    padding: 0.3rem 0.72rem;
+    background: linear-gradient(90deg, #4f46e5, #7c3aed);
+    color: #ffffff;
+    font-size: 0.72rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.sd-empty-mini {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.76rem;
+    color: #94a3b8;
+    padding: 0.5rem 0;
+}
+
+/* ── Middle Row: My Courses ──────────────────────────────── */
+.sd-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 0.7rem;
+}
+
+.sd-section-title {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.sd-section-title h2 {
+    margin: 0;
+    font-size: 1.02rem;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.sd-courses-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 0.85rem;
+}
+
+.sd-course-card {
+    background: linear-gradient(145deg, rgba(22, 31, 74, 0.52), rgba(11, 16, 42, 0.42));
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 16px;
+    overflow: hidden;
+    cursor: pointer;
+    backdrop-filter: blur(20px) saturate(150%);
+    -webkit-backdrop-filter: blur(20px) saturate(150%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 14px 32px rgba(3, 6, 22, 0.4);
+    transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.sd-course-card:hover {
+    transform: translateY(-2px);
+    border-color: rgba(165, 180, 252, 0.45);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 18px 40px rgba(15, 23, 68, 0.5);
+}
+
+.sd-course-thumb {
+    position: relative;
+    height: 92px;
+    padding: 0.55rem;
+    display: flex;
+    align-items: flex-end;
+    justify-content: flex-end;
+}
+
+.sd-course-pill {
+    font-size: 0.65rem;
+    font-weight: 700;
+    padding: 0.2rem 0.5rem;
+    border-radius: 999px;
+    color: #ffffff;
+}
+
+.sd-course-pill.in-progress {
+    background: #10b981;
+}
+
+.sd-course-pill.completed {
+    background: #3b82f6;
+}
+
+.sd-course-pill.enrolled {
+    background: #8b5cf6;
+}
+
+.sd-course-body {
+    padding: 0.78rem 0.85rem 0.85rem;
+}
+
+.sd-course-body h3 {
+    margin: 0 0 0.65rem 0;
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: #f8fafc;
+    line-height: 1.3;
+    min-height: 2.2em;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.sd-course-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.55rem;
+}
+
+.sd-course-bar-wrap {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.72rem;
+    color: #94a3b8;
+}
+
+.sd-course-bar {
+    flex: 1;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.1);
+    overflow: hidden;
+}
+
+.sd-course-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #38bdf8, #8b5cf6);
+}
+
+.sd-course-play {
+    width: 26px;
+    height: 26px;
+    border-radius: 999px;
+    border: none;
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.sd-empty-courses {
+    background: linear-gradient(145deg, rgba(22, 31, 74, 0.46), rgba(11, 16, 42, 0.38));
+    border: 1px dashed rgba(165, 180, 252, 0.28);
+    border-radius: 16px;
+    padding: 1.35rem 1.5rem;
+    backdrop-filter: blur(20px) saturate(145%);
+    -webkit-backdrop-filter: blur(20px) saturate(145%);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+}
+
+.sd-empty-courses strong {
+    display: block;
+    font-size: 0.95rem;
+    color: #f8fafc;
+    margin-bottom: 0.2rem;
+}
+
+.sd-empty-courses p {
+    margin: 0;
+    color: #94a3b8;
+    font-size: 0.84rem;
+}
+
+/* ── Bottom 4-Card Row ───────────────────────────────────── */
+.sd-bottom-grid {
+    display: grid;
+    grid-template-columns: 1.1fr 1.05fr 0.95fr 1.05fr;
+    gap: 1rem;
+    align-items: stretch;
+}
+
+.sd-bottom-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.sd-progress-body {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+}
+
+.sd-ring-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.3rem;
+}
+
+.sd-ring-wrap {
+    position: relative;
+    width: 96px;
+    height: 96px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.sd-ring-label {
+    position: absolute;
+    font-size: 1.15rem;
+    font-weight: 800;
+    color: #ffffff;
+}
+
+.sd-ring-caption {
+    font-size: 0.7rem;
+    color: #94a3b8;
+}
+
+.sd-spark-wrap {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    min-width: 0;
+}
+
+.sd-spark-pill {
+    font-size: 0.66rem;
+    font-weight: 700;
+    background: #6366f1;
+    color: #ffffff;
+    padding: 0.14rem 0.45rem;
+    border-radius: 6px;
+    margin-bottom: 0.2rem;
+}
+
+.sd-spark-svg {
+    width: 100%;
+    height: 60px;
+}
+
+.sd-spark-days {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.62rem;
+    color: #64748b;
+    padding-top: 0.15rem;
+}
+
+/* ── Achievements ────────────────────────────────────────── */
+.sd-badges-row {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0.5rem;
+}
+
+.sd-badge-tile {
+    background: rgba(255, 255, 255, 0.035);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 13px;
+    padding: 0.7rem 0.35rem;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.3rem;
+}
+
+.sd-badge-tile.locked {
+    opacity: 0.8;
+}
+
+.sd-badge-hex {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #ffffff;
+}
+
+.sd-badge-hex.tier-0 {
+    background: linear-gradient(135deg, #f59e0b, #d97706);
+}
+
+.sd-badge-hex.tier-1 {
+    background: linear-gradient(135deg, #8b5cf6, #6d28d9);
+}
+
+.sd-badge-hex.tier-2 {
+    background: linear-gradient(135deg, #3b82f6, #1d4ed8);
+}
+
+.sd-badge-tile strong {
+    font-size: 0.72rem;
+    color: #f8fafc;
+    line-height: 1.2;
+}
+
+.sd-badge-tile span {
+    font-size: 0.66rem;
+    color: #a5b4fc;
+}
+
+/* ── Promo Card ──────────────────────────────────────────── */
+.sd-promo-card {
+    border-radius: 18px;
+    padding: 1.1rem 1.15rem;
+    background: linear-gradient(135deg, #2e1a6b 0%, #5b21b6 60%, #7c3aed 100%);
+    border: 1px solid rgba(167, 139, 250, 0.3);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    box-shadow: 0 18px 36px rgba(67, 56, 202, 0.35);
+}
+
+.sd-promo-body {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.55rem;
+}
+
+.sd-promo-body h3 {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 800;
+    line-height: 1.2;
+    color: #ffffff;
+}
+
+.sd-promo-body p {
+    margin: 0;
+    font-size: 0.76rem;
+    line-height: 1.4;
+    color: rgba(255, 255, 255, 0.86);
+}
+
+.sd-promo-btn {
+    align-self: flex-start;
+    border: none;
+    border-radius: 9px;
+    padding: 0.52rem 0.85rem;
+    background: #fbbf24;
+    color: #0f172a;
+    font-size: 0.76rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    cursor: pointer;
+}
+
+.sd-promo-art {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.35rem;
+    flex-shrink: 0;
+}
+
+.sd-promo-crown {
+    color: #fde047;
+    filter: drop-shadow(0 6px 14px rgba(253, 224, 71, 0.45));
+}
+
+.sd-promo-steps {
+    display: flex;
+    align-items: flex-end;
+    gap: 4px;
+}
+
+.sd-promo-steps span {
+    width: 12px;
+    border-radius: 3px;
+    background: linear-gradient(180deg, #c4b5fd, #6d28d9);
+}
+
+.sd-promo-steps span:nth-child(1) { height: 14px; }
+.sd-promo-steps span:nth-child(2) { height: 22px; }
+.sd-promo-steps span:nth-child(3) { height: 32px; }
+
+/* ── AI Assistant Card ───────────────────────────────────── */
+.sd-ai-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.65rem;
+}
+
+.sd-ai-head {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+.sd-ai-bot {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #ffffff;
+}
+
+.sd-ai-head strong {
+    display: block;
+    font-size: 0.84rem;
+    color: #ffffff;
+}
+
+.sd-ai-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    font-size: 0.68rem;
+    color: #6ee7b7;
+}
+
+.sd-online-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: #10b981;
+}
+
+.sd-ai-bubble {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 11px;
+    padding: 0.65rem 0.78rem;
+    font-size: 0.75rem;
+    line-height: 1.4;
+    color: #e2e8f0;
+    max-height: 76px;
+    overflow-y: auto;
+}
+
+.sd-ai-input-row {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 11px;
+    padding: 0.28rem 0.35rem 0.28rem 0.7rem;
+}
+
+.sd-ai-input-row input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    color: #ffffff;
+    font-size: 0.78rem;
+    outline: none;
+}
+
+.sd-ai-input-row input::placeholder {
+    color: #64748b;
+}
+
+.sd-ai-input-row button {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    border: none;
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+/* ── Responsive ──────────────────────────────────────────── */
+@media (max-width: 1220px) {
+    .sd-workspace-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .sd-hero-row {
+        grid-template-columns: 1fr;
+    }
+
+    .sd-kpi-stack {
+        flex-direction: row;
+    }
+
+    .sd-courses-grid,
+    .sd-bottom-grid {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+
+@media (max-width: 680px) {
+    .sd-kpi-stack,
+    .sd-courses-grid,
+    .sd-bottom-grid {
+        grid-template-columns: 1fr;
+        flex-direction: column;
+    }
+
+    .sd-hero-content {
+        max-width: 100%;
+    }
+
+    .sd-hero-visual {
+        display: none;
+    }
+}

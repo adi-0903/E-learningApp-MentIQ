@@ -138,7 +138,7 @@ DATABASES = {
     'default': dj_database_url.config(
         default=db_url,
         conn_max_age=600,
-        conn_health_checks=True,
+        conn_health_checks=not DEBUG,
         ssl_require=is_postgres and (not DEBUG),
     )
 }
@@ -219,7 +219,7 @@ SIMPLE_JWT = {
     'REFRESH_TOKEN_LIFETIME': timedelta(minutes=env.int('JWT_REFRESH_TOKEN_LIFETIME', 1440)),
     'ROTATE_REFRESH_TOKENS': True,
     'BLACKLIST_AFTER_ROTATION': True,
-    'UPDATE_LAST_LOGIN': True,
+    'UPDATE_LAST_LOGIN': False,
     'ALGORITHM': env.str('JWT_ALGORITHM', 'HS256'),
     'SIGNING_KEY': env.str('JWT_SECRET_KEY', SECRET_KEY),
     'AUTH_HEADER_TYPES': ('Bearer',),
@@ -248,9 +248,11 @@ CORS_ALLOW_METHODS = [
     'PUT',
 ]
 
-# Cache Configuration - Use Redis when REDIS_URL is configured, LocMemCache for local dev
+# Cache Configuration - Use Redis in production or when explicitly opted in; LocMemCache in local dev
+# so DRF rate throttles do not incur cross-region network round-trips on every API request.
 REDIS_URL = env.str('REDIS_URL', '')
-if REDIS_URL:
+USE_REMOTE_REDIS = env.bool('USE_REMOTE_REDIS', not DEBUG)
+if REDIS_URL and USE_REMOTE_REDIS:
     CACHES = {
         'default': {
             'BACKEND': 'django_redis.cache.RedisCache',
@@ -272,7 +274,7 @@ else:
     }
 
 # Session Configuration
-SESSION_ENGINE = 'django.contrib.sessions.backends.cached_db' if REDIS_URL else 'django.contrib.sessions.backends.cache'
+SESSION_ENGINE = 'django.contrib.sessions.backends.cached_db' if (REDIS_URL and USE_REMOTE_REDIS) else 'django.contrib.sessions.backends.cache'
 SESSION_CACHE_ALIAS = 'default'
 
 # Celery Configuration

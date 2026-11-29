@@ -60,50 +60,72 @@ class StudentDashboardView(APIView):
     def get(self, request):
         student = request.user
 
-        # Enrolled courses
-        enrolled_courses = Course.objects.filter(
-            enrollments__student=student, 
-            enrollments__is_active=True,
-            is_deleted=False
-        ).distinct()
-        total_enrolled = enrolled_courses.count()
+        # Fetch enrolled courses once with teacher and lesson counts
+        enrolled_courses = list(
+            Course.objects.filter(
+                enrollments__student=student,
+                enrollments__is_active=True,
+                is_deleted=False,
+            )
+            .select_related('teacher')
+            .annotate(_total_lessons=Count('lessons', filter=Q(lessons__is_deleted=False), distinct=True))
+            .distinct()
+            .order_by('-updated_at')
+        )
+        enrolled_ids = [c.id for c in enrolled_courses]
+        enrolled_id_strs = {str(cid) for cid in enrolled_ids}
+        total_enrolled = len(enrolled_courses)
 
-        # Progress stats
-        course_progresses = CourseProgress.objects.filter(student=student, course__in=enrolled_courses)
-        completed = course_progresses.filter(progress_percentage=100).count()
-        in_progress = total_enrolled - completed
+        # Progress stats (single query)
+        progress_rows = list(
+            CourseProgress.objects.filter(student=student, course_id__in=enrolled_ids)
+            .values('course_id', 'progress_percentage')
+        )
+        progress_map = {str(r['course_id']): float(r['progress_percentage'] or 0) for r in progress_rows}
+        completed = sum(1 for r in progress_rows if float(r['progress_percentage'] or 0) >= 100.0)
+        in_progress = max(0, total_enrolled - completed)
+        overall = (sum(progress_map.values()) / len(progress_rows)) if progress_rows else 0.0
 
-        # Lesson stats
-        total_lessons_completed = LessonProgress.objects.filter(
+        # Lesson stats (single grouped query when enrolled, or simple count)
+        completed_lessons_map = {
+            str(row['lesson__course_id']): int(row['completed'])
+            for row in LessonProgress.objects.filter(
+                student=student, completed=True, lesson__course_id__in=enrolled_ids
+            ).values('lesson__course_id').annotate(completed=Count('id'))
+        } if enrolled_ids else {}
+        total_lessons_completed = sum(completed_lessons_map.values()) if enrolled_ids else LessonProgress.objects.filter(
             student=student, completed=True
         ).count()
 
-        # Quiz stats
-        quiz_attempts = QuizAttempt.objects.filter(student=student)
-        total_quizzes = quiz_attempts.count()
-        unique_quizzes = quiz_attempts.values('quiz').distinct().count()
-        avg_score = quiz_attempts.aggregate(
-            avg=Avg('score')
-        )['avg'] or 0.0
+        # Quiz stats (single aggregated query)
+        quiz_agg = QuizAttempt.objects.filter(student=student).aggregate(
+            total=Count('id'),
+            unique=Count('quiz', distinct=True),
+            avg=Avg('score'),
+        )
+        total_quizzes = quiz_agg['total'] or 0
+        unique_quizzes = quiz_agg['unique'] or 0
+        avg_score = quiz_agg['avg'] or 0.0
 
-        # Core Stats
-        overall = course_progresses.aggregate(avg=Avg('progress_percentage'))['avg'] or 0.0
-        records = AttendanceRecord.objects.filter(student=student)
-        total_attendance = records.count()
-        present_count = records.filter(is_present=True).count()
+        # Attendance stats (single aggregated query for overall + single grouped query per course)
+        att_agg = AttendanceRecord.objects.filter(student=student).aggregate(
+            total=Count('id'),
+            present=Count('id', filter=Q(is_present=True)),
+        )
+        total_attendance = att_agg['total'] or 0
+        present_count = att_agg['present'] or 0
         attendance_percentage = round((present_count / total_attendance) * 100, 1) if total_attendance > 0 else 0.0
 
-        # Per-course attendance
         course_attendance_map = {
             str(row['session__course_id']): row
             for row in AttendanceRecord.objects.filter(
                 student=student,
-                session__course__in=enrolled_courses
+                session__course_id__in=enrolled_ids,
             ).values('session__course_id').annotate(
                 total=Count('id'),
-                present=Count('id', filter=Q(is_present=True))
+                present=Count('id', filter=Q(is_present=True)),
             )
-        }
+        } if enrolled_ids else {}
 
         course_attendance_stats = []
         for course in enrolled_courses:
@@ -117,11 +139,16 @@ class StudentDashboardView(APIView):
                 'title': course.title,
                 'total': c_total,
                 'present': c_present,
-                'percentage': c_percentage
+                'percentage': c_percentage,
             })
 
-        # Recent 5 courses
-        recent_courses = enrolled_courses.order_by('-updated_at')[:5]
+        recent_courses = enrolled_courses[:5]
+        serializer_ctx = {
+            'request': request,
+            'completed_lessons_map': completed_lessons_map,
+            'progress_map': progress_map,
+            'enrolled_ids': enrolled_id_strs,
+        }
 
         data = {
             'total_enrolled_courses': total_enrolled,
@@ -136,7 +163,7 @@ class StudentDashboardView(APIView):
             'attendance_percentage': attendance_percentage,
             'course_attendance': course_attendance_stats,
             'recent_courses': StudentCourseSerializer(
-                recent_courses, many=True, context={'request': request}
+                recent_courses, many=True, context=serializer_ctx
             ).data,
             'overall_progress': round(overall, 1),
         }
@@ -439,15 +466,41 @@ class StudentEnrolledCoursesView(generics.ListAPIView):
         enrolled_ids = Enrollment.objects.filter(
             student=self.request.user, is_active=True
         ).values_list('course_id', flat=True)
-        return Course.objects.filter(id__in=enrolled_ids).select_related('teacher')
+        return (
+            Course.objects.filter(id__in=enrolled_ids)
+            .select_related('teacher')
+            .annotate(_total_lessons=Count('lessons', filter=Q(lessons__is_deleted=False), distinct=True))
+        )
+
+    def _with_course_context(self, courses_page):
+        ctx = self.get_serializer_context()
+        course_ids = [c.id for c in courses_page]
+        if not course_ids:
+            return ctx
+        student = self.request.user
+        ctx['enrolled_ids'] = {str(cid) for cid in course_ids}
+        ctx['completed_lessons_map'] = {
+            str(r['lesson__course_id']): int(r['completed'])
+            for r in LessonProgress.objects.filter(
+                student=student, completed=True, lesson__course_id__in=course_ids
+            ).values('lesson__course_id').annotate(completed=Count('id'))
+        }
+        ctx['progress_map'] = {
+            str(r['course_id']): float(r['progress_percentage'] or 0)
+            for r in CourseProgress.objects.filter(
+                student=student, course_id__in=course_ids
+            ).values('course_id', 'progress_percentage')
+        }
+        return ctx
 
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
         page = self.paginate_queryset(queryset)
         if page is not None:
-            serializer = self.get_serializer(page, many=True)
+            serializer = self.get_serializer_class()(page, many=True, context=self._with_course_context(page))
             return self.get_paginated_response(serializer.data)
-        serializer = self.get_serializer(queryset, many=True)
+        items = list(queryset)
+        serializer = self.get_serializer_class()(items, many=True, context=self._with_course_context(items))
         return Response({'success': True, 'data': serializer.data})
 
 

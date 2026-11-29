@@ -77,9 +77,14 @@ class StudentCourseSerializer(serializers.ModelSerializer):
         ]
 
     def get_total_lessons(self, obj):
-        return obj.lessons.count()
+        if hasattr(obj, '_total_lessons'):
+            return int(obj._total_lessons or 0)
+        return obj.lessons.filter(is_deleted=False).count()
 
     def get_completed_lessons(self, obj):
+        completed_map = self.context.get('completed_lessons_map')
+        if completed_map is not None:
+            return int(completed_map.get(str(obj.id), 0))
         user = self.context.get('request')
         if user and hasattr(user, 'user'):
             user = user.user
@@ -89,6 +94,9 @@ class StudentCourseSerializer(serializers.ModelSerializer):
         return 0
 
     def get_progress_percentage(self, obj):
+        progress_map = self.context.get('progress_map')
+        if progress_map is not None:
+            return progress_map.get(str(obj.id), 0)
         user = self.context.get('request')
         if user and hasattr(user, 'user'):
             user = user.user
@@ -100,6 +108,9 @@ class StudentCourseSerializer(serializers.ModelSerializer):
         return 0
 
     def get_is_enrolled(self, obj):
+        enrolled_ids = self.context.get('enrolled_ids')
+        if enrolled_ids is not None:
+            return str(obj.id) in enrolled_ids
         user = self.context.get('request')
         if user and hasattr(user, 'user'):
             user = user.user

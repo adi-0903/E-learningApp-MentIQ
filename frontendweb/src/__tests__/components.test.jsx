@@ -32,6 +32,8 @@ import { Header } from '../components/Header';
 import { AdminParents } from '../admin/AdminParents';
 import { AdminPremium } from '../admin/AdminPremium';
 import { AnnouncementPopup } from '../components/AnnouncementPopup';
+import { LoginPage } from '../components/LoginPage';
+import { StudentDashboard } from '../components/StudentDashboard';
 
 describe('Component verification suite', () => {
     beforeEach(() => {
@@ -225,16 +227,15 @@ describe('Component verification suite', () => {
 
         render(<DoubtsPage onBack={vi.fn()} userRole="student" />);
 
-        expect(await screen.findByText('Qbit AI Mentor')).toBeInTheDocument();
-        fireEvent.click(screen.getByText('CHAT NOW'));
+        expect(await screen.findByText('AI Tutor')).toBeInTheDocument();
 
         // Must not call students/messages/history/ai-mentor/
         expect(apiMocks.get).not.toHaveBeenCalledWith('students/messages/history/ai-mentor/');
 
-        fireEvent.change(screen.getByPlaceholderText('Type your message...'), {
+        fireEvent.change(screen.getByPlaceholderText('Type your question here...'), {
             target: { value: 'Explain photosynthesis' },
         });
-        fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Send question' }));
 
         await waitFor(() => {
             expect(apiMocks.post).toHaveBeenCalledWith('ai/ask/', { query: 'Explain photosynthesis', scope: 'global' });
@@ -350,5 +351,92 @@ describe('Component verification suite', () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+
+    it('LoginPage allows student-only account creation without teacher role option', async () => {
+        const onBack = vi.fn();
+        apiMocks.post.mockResolvedValue({
+            data: {
+                success: true,
+                data: {
+                    user: { id: 'stu-99', name: 'New Student', email: 'new@mentiq.com', role: 'student' },
+                    tokens: { access: 'acc-123', refresh: 'ref-123' },
+                },
+            },
+        });
+
+        render(<LoginPage onBack={onBack} />);
+        fireEvent.click(screen.getByText('Create Student Account'));
+
+        expect(screen.getByText(/Students only/i)).toBeInTheDocument();
+        expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+
+        fireEvent.change(screen.getByPlaceholderText('Full Name'), { target: { value: 'New Student' } });
+        fireEvent.change(screen.getByPlaceholderText('Student Email Address'), { target: { value: 'new@mentiq.com' } });
+        fireEvent.change(screen.getByPlaceholderText('Password'), { target: { value: 'StrongPass123!' } });
+        fireEvent.change(screen.getByPlaceholderText('Confirm Password'), { target: { value: 'StrongPass123!' } });
+
+        fireEvent.click(screen.getByRole('button', { name: /Create Student Account/i }));
+
+        await waitFor(() => {
+            expect(apiMocks.post).toHaveBeenCalledWith('auth/register/', {
+                name: 'New Student',
+                email: 'new@mentiq.com',
+                password: 'StrongPass123!',
+                password_confirm: 'StrongPass123!',
+                role: 'student',
+            });
+            expect(localStorage.getItem('accessToken')).toBe('acc-123');
+            expect(localStorage.getItem('refreshToken')).toBe('ref-123');
+            expect(onBack).toHaveBeenCalledWith({
+                id: 'stu-99',
+                name: 'New Student',
+                email: 'new@mentiq.com',
+                role: 'student',
+            });
+        });
+    });
+
+    it('StudentDashboard renders hero, KPIs, courses, and AI assistant from API data', async () => {
+        apiMocks.get.mockImplementation((url) => {
+            if (url === 'students/dashboard/') {
+                return Promise.resolve({
+                    data: {
+                        success: true,
+                        data: {
+                            total_enrolled_courses: 3,
+                            overall_progress: 72,
+                            total_lessons_completed: 9,
+                            attendance_percentage: 90,
+                            total_quizzes_taken: 4,
+                            recent_courses: [
+                                { id: 'c-1', title: 'Machine Learning', progress_percentage: 70 },
+                            ],
+                        },
+                    },
+                });
+            }
+            return Promise.resolve({ data: { results: [] } });
+        });
+
+        const onContinueCourse = vi.fn();
+        render(
+            <StudentDashboard
+                userData={{ id: 'stu-1', name: 'Aditya Singhal' }}
+                onSeeAllCourses={vi.fn()}
+                onContinueCourse={onContinueCourse}
+                onEnrollCourse={vi.fn()}
+                onOpenClassroom={vi.fn()}
+                onOpenBadges={vi.fn()}
+            />
+        );
+
+        expect(await screen.findByText('Machine Learning')).toBeInTheDocument();
+        expect(screen.getByText('Courses Enrolled').previousElementSibling).toHaveTextContent('3');
+        expect(screen.getByText('90%')).toBeInTheDocument();
+        expect(screen.getAllByText(/Aditya!/).length).toBeGreaterThanOrEqual(2);
+
+        fireEvent.click(screen.getByText('Machine Learning'));
+        expect(onContinueCourse).toHaveBeenCalledWith('c-1');
     });
 });

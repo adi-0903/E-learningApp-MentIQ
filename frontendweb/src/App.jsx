@@ -2,13 +2,12 @@ import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
 import './App.css';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
-import { OnboardingScreen } from './components/OnboardingScreen';
 import { LoginPage } from './components/LoginPage';
 import { AnnouncementPopup } from './components/AnnouncementPopup';
 import api from './api';
 
 const RESTORABLE_PAGES = new Set([
-    'dashboard', 'courses', 'classroom', 'doubts', 'badges', 'leaderboard',
+    'dashboard', 'courses', 'assignments', 'quizzes', 'progress', 'community', 'classroom', 'doubts', 'badges', 'leaderboard',
     'notifications', 'contact', 'profile', 'course_catalog', 'parents',
     'admin_teachers', 'admin_students', 'admin_parents', 'admin_courses',
     'admin_enrollments', 'admin_announcements', 'admin_premium',
@@ -70,6 +69,10 @@ const ProfilePage = lazy(() => import('./components/ProfilePage').then(m => ({ d
 const NotificationsPage = lazy(() => import('./components/NotificationsPage').then(m => ({ default: m.NotificationsPage })));
 const ContactUsPage = lazy(() => import('./components/ContactUsPage').then(m => ({ default: m.ContactUsPage })));
 const MyCoursesPage = lazy(() => import('./components/MyCoursesPage').then(m => ({ default: m.MyCoursesPage })));
+const AssignmentsPage = lazy(() => import('./components/AssignmentsPage').then(m => ({ default: m.AssignmentsPage })));
+const QuizzesPage = lazy(() => import('./components/QuizzesPage').then(m => ({ default: m.QuizzesPage })));
+const ProgressPage = lazy(() => import('./components/ProgressPage').then(m => ({ default: m.ProgressPage })));
+const CommunityPage = lazy(() => import('./components/CommunityPage').then(m => ({ default: m.CommunityPage })));
 const CourseDetailPage = lazy(() => import('./components/CourseDetailPage').then(m => ({ default: m.CourseDetailPage })));
 const QuizTakingPage = lazy(() => import('./components/QuizTakingPage').then(m => ({ default: m.QuizTakingPage })));
 const QuizResultPage = lazy(() => import('./components/QuizResultPage').then(m => ({ default: m.QuizResultPage })));
@@ -149,10 +152,12 @@ const PageLoader = () => (
 
 function App() {
     const initialCtx = loadNavCtx();
-    const [currentPage, setCurrentPage] = useState('onboarding');
+    const [currentPage, setCurrentPage] = useState('login');
     const [userRole, setUserRole] = useState('student');
     const [userData, setUserData] = useState(null);
-    const [isInitializing, setIsInitializing] = useState(true);
+    const [isInitializing, setIsInitializing] = useState(() =>
+        typeof window !== 'undefined' ? Boolean(localStorage.getItem('accessToken')) : false
+    );
     const [selectedCourseId, setSelectedCourseId] = useState(initialCtx.selectedCourseId || null);
     const [selectedQuizId, setSelectedQuizId] = useState(initialCtx.selectedQuizId || null);
     const [quizResult, setQuizResult] = useState(initialCtx.quizResult || null);
@@ -200,7 +205,6 @@ function App() {
 
     useEffect(() => {
         const token = localStorage.getItem('accessToken');
-        const hasSeenOnboarding = localStorage.getItem('hasSeenOnboarding');
 
         if (token) {
             api.get('auth/profile/')
@@ -215,21 +219,19 @@ function App() {
                     } else {
                         localStorage.removeItem('accessToken');
                         localStorage.removeItem('refreshToken');
-                        setCurrentPage(hasSeenOnboarding ? 'login' : 'onboarding');
+                        setCurrentPage('login');
                     }
                 })
                 .catch(() => {
                     localStorage.removeItem('accessToken');
                     localStorage.removeItem('refreshToken');
-                    setCurrentPage(hasSeenOnboarding ? 'login' : 'onboarding');
+                    setCurrentPage('login');
                 })
                 .finally(() => {
                     setIsInitializing(false);
                 });
         } else {
-            if (hasSeenOnboarding) {
-                setCurrentPage('login');
-            }
+            setCurrentPage('login');
             setIsInitializing(false);
         }
     }, [navigateTo]);
@@ -299,11 +301,6 @@ function App() {
         );
     }
 
-    const handleOnboardingFinish = () => {
-        localStorage.setItem('hasSeenOnboarding', 'true');
-        setCurrentPage('login');
-    };
-
     const handleLoginSuccess = (userObj) => {
         if (userObj) {
             if (userObj.role) setUserRole(userObj.role.toLowerCase());
@@ -347,10 +344,6 @@ function App() {
         navigateTo(page);
     };
 
-    if (currentPage === 'onboarding') {
-        return <OnboardingScreen onFinish={handleOnboardingFinish} />;
-    }
-
     if (currentPage === 'login') {
         return <LoginPage onBack={handleLoginSuccess} />;
     }
@@ -359,13 +352,7 @@ function App() {
     const isTeacher = userRole === 'teacher';
     const isStudent = userRole === 'student';
     const isParent = userRole === 'parent';
-    const isAdminPage = currentPage.startsWith('admin');
-
-    const hideHeaderPages = ['lesson_view', 'classroom', 'quiz', 'course_catalog', 'course_detail', 'courses', 'doubts', 'badges', 'leaderboard', 'contact'];
-    const shouldHideHeader =
-        hideHeaderPages.includes(currentPage) ||
-        isAdminPage ||
-        (isTeacher && currentPage !== 'dashboard');
+    const shouldHideHeader = currentPage !== 'dashboard';
 
     const renderPageContent = () => {
         // ══════════ ADMIN PAGES (strictly gated by isAdmin) ══════════
@@ -452,6 +439,34 @@ function App() {
         }
 
         if (!isAdmin && !isParent) {
+            if (currentPage === 'community') {
+                return <CommunityPage userData={userData} />;
+            }
+            if (currentPage === 'progress') {
+                return <ProgressPage />;
+            }
+            if (currentPage === 'quizzes') {
+                return (
+                    <QuizzesPage
+                        onTakeQuiz={(id) => {
+                            setSelectedQuizId(id);
+                            navigateTo('quiz');
+                        }}
+                        onBrowseCourses={() => navigateTo('course_catalog')}
+                    />
+                );
+            }
+            if (currentPage === 'assignments') {
+                return (
+                    <AssignmentsPage
+                        onSelectCourse={(id) => {
+                            setSelectedCourseId(id);
+                            navigateTo('course_detail');
+                        }}
+                        onBrowseCourses={() => navigateTo('course_catalog')}
+                    />
+                );
+            }
             if (currentPage === 'courses') {
                 return (
                     <MyCoursesPage
@@ -461,6 +476,7 @@ function App() {
                             navigateTo(isTeacher ? 'curriculum_management' : 'course_detail');
                         }}
                         onBrowseCourses={() => navigateTo('course_catalog')}
+                        onOpenRewards={() => navigateTo('badges')}
                         userRole={userRole}
                     />
                 );
@@ -567,7 +583,7 @@ function App() {
                 return <BadgeGallery onNavigate={(page) => navigateTo(page)} />;
             }
             if (currentPage === 'leaderboard') {
-                return <LeaderboardPage />;
+                return <LeaderboardPage userData={userData} />;
             }
         }
 
@@ -589,6 +605,10 @@ function App() {
                         navigateTo('attendance');
                     }}
                     onOpenCourses={() => navigateTo('courses')}
+                onOpenAssignments={() => navigateTo('assignments')}
+                onOpenQuizzes={() => navigateTo('quizzes')}
+                onOpenProgress={() => navigateTo('progress')}
+                onOpenCommunity={() => navigateTo('community')}
                     onOpenClassroom={() => navigateTo('classroom')}
                     onOpenDoubts={() => navigateTo('doubts')}
                     onOpenParents={() => navigateTo('parents')}
@@ -602,6 +622,8 @@ function App() {
                 onSeeAllCourses={() => navigateTo('courses')}
                 onContinueCourse={(id) => { setSelectedCourseId(id); navigateTo('course_detail'); }}
                 onEnrollCourse={() => navigateTo('course_catalog')}
+                onOpenClassroom={() => navigateTo('classroom')}
+                onOpenBadges={() => navigateTo('badges')}
             />
         );
     };
@@ -612,6 +634,10 @@ function App() {
                 onOpenContact={() => navigateTo('contact')}
                 onGoHome={() => navigateTo('dashboard')}
                 onOpenCourses={() => navigateTo('courses')}
+                onOpenAssignments={() => navigateTo('assignments')}
+                onOpenQuizzes={() => navigateTo('quizzes')}
+                onOpenProgress={() => navigateTo('progress')}
+                onOpenCommunity={() => navigateTo('community')}
                 onOpenClassroom={() => navigateTo('classroom')}
                 onOpenDoubts={() => navigateTo('doubts')}
                 onLogout={handleLogout}
@@ -628,6 +654,9 @@ function App() {
                 onOpenBadges={() => navigateTo('badges')}
                 onOpenLeaderboard={() => navigateTo('leaderboard')}
                 onOpenParents={() => navigateTo('parents')}
+                onOpenCatalog={() => navigateTo('course_catalog')}
+                onOpenProfile={() => navigateTo('profile')}
+                onOpenNotifications={() => navigateTo('notifications')}
             />
             <div className={`main-content ${currentPage === 'classroom' ? 'classroom-mode' : ''} ${currentPage === 'lesson_view' ? 'lesson-view-mode' : ''} ${currentPage === 'doubts' ? 'mentorship-mode' : ''}`}>
                 {!shouldHideHeader && (

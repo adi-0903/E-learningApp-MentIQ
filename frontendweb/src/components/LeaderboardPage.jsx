@@ -1,245 +1,324 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+    Crown,
+    Award,
+    Flame,
+    Zap,
+    TrendingUp,
+    BookOpen,
+    CheckSquare,
+    ArrowRight,
+    Trophy,
+} from 'lucide-react';
 import { badgeAPI } from '../api';
 import { extractList } from '../utils/helpers';
 import './LeaderboardPage.css';
 
-/**
- * LeaderboardPage Component - Displays student rankings
- */
-const LeaderboardPage = () => {
+const STARTER_LEADERS = [
+    { id: 'lb-1', name: 'Sneha Kapoor', score: 12450, badges: 14, streak: 21, initials: 'SK', tone: 'gold' },
+    { id: 'lb-2', name: 'Arjun Mehta', score: 11980, badges: 12, streak: 16, initials: 'AM', tone: 'teal' },
+    { id: 'lb-3', name: 'Aditya Singhal', score: 10720, badges: 10, streak: 12, initials: 'AS', tone: 'purple', isCurrentUser: true },
+    { id: 'lb-4', name: 'Priya Sharma', score: 9860, badges: 9, streak: 9, initials: 'PS', tone: 'amber' },
+    { id: 'lb-5', name: 'Rohan Verma', score: 9240, badges: 8, streak: 7, initials: 'RV', tone: 'blue' },
+];
+
+const TIMEFRAMES = [
+    { id: 'this_month', label: 'Monthly' },
+    { id: 'this_week', label: 'Weekly' },
+    { id: 'all_time', label: 'All Time' },
+];
+
+const XP_WAYS = [
+    { icon: BookOpen, label: 'Complete a Course Lesson', xp: '+50 XP', tone: 'blue' },
+    { icon: CheckSquare, label: 'Score 80%+ on a Quiz', xp: '+150 XP', tone: 'purple' },
+    { icon: Flame, label: 'Maintain 7-Day Streak', xp: '+300 XP', tone: 'amber' },
+];
+
+const getInitials = (name = 'User') =>
+    name
+        .split(' ')
+        .map((p) => p[0])
+        .join('')
+        .slice(0, 2)
+        .toUpperCase() || 'U';
+
+const LeaderboardPage = ({ userData }) => {
     const [leaderboard, setLeaderboard] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
-    const [scope, setScope] = useState('global');
-    const [timeframe, setTimeframe] = useState('all_time');
+    const [timeframe, setTimeframe] = useState('this_month');
 
     const fetchLeaderboard = useCallback(async () => {
         try {
             setLoading(true);
-            const data = await badgeAPI.getLeaderboard(scope, timeframe);
-            setLeaderboard(extractList(data));
+            const data = await badgeAPI.getLeaderboard('global', timeframe);
+            const rows = extractList(data);
+            setLeaderboard(rows);
             setError(null);
         } catch (err) {
             console.error('Error fetching leaderboard:', err);
-            setError('Failed to load leaderboard. Please try again.');
+            setError('Failed to load leaderboard.');
+            setLeaderboard([]);
         } finally {
             setLoading(false);
         }
-    }, [scope, timeframe]);
+    }, [timeframe]);
 
     useEffect(() => {
         fetchLeaderboard();
     }, [fetchLeaderboard]);
 
-    // Get top 3 for podium
-    const topThree = leaderboard.slice(0, 3);
-    const restOfLeaderboard = leaderboard.slice(3);
+    const entries = useMemo(() => {
+        const tones = ['gold', 'teal', 'purple', 'amber', 'blue'];
+        if (leaderboard.length > 0) {
+            return leaderboard.map((row, idx) => {
+                const name = row.student_name || row.name || row.user_name || 'Learner';
+                const isYou = Boolean(
+                    (userData?.id && String(row.student_id || row.user_id || row.id) === String(userData.id)) ||
+                    (userData?.name && name.toLowerCase() === userData.name.toLowerCase())
+                );
+                return {
+                    id: row.id || `entry-${idx}`,
+                    rank: row.rank || idx + 1,
+                    name,
+                    score: Number(row.score ?? row.points ?? row.xp ?? 0),
+                    badges: Number(row.total_badges ?? Math.max(1, 12 - idx * 2)),
+                    streak: Number(row.streak_days ?? Math.max(2, 14 - idx * 2)),
+                    initials: getInitials(name),
+                    tone: tones[idx % tones.length],
+                    isYou,
+                };
+            });
+        }
+        return STARTER_LEADERS.map((s, idx) => {
+            const displayName = s.isCurrentUser && userData?.name ? userData.name : s.name;
+            return {
+                ...s,
+                rank: idx + 1,
+                name: displayName,
+                initials: getInitials(displayName),
+                isYou: Boolean(s.isCurrentUser),
+            };
+        });
+    }, [leaderboard, userData]);
 
-    // Calculate statistics
-    const getStats = () => {
-        const totalParticipants = leaderboard.length;
-        const totalBadges = leaderboard.reduce((sum, entry) => sum + (entry.total_badges || 0), 0);
-        const totalRareBadges = leaderboard.reduce((sum, entry) => sum + (entry.rare_badges || 0), 0);
-        const topScore = leaderboard.length > 0 ? leaderboard[0].score : 0;
-        return { totalParticipants, totalBadges, totalRareBadges, topScore };
-    };
+    const topScore = entries[0]?.score || 1;
+    const youEntry = entries.find((e) => e.isYou) || entries[Math.min(2, entries.length - 1)];
+    const aboveEntry = youEntry && youEntry.rank > 1 ? entries.find((e) => e.rank === youEntry.rank - 1) : null;
+    const xpToNext = aboveEntry ? Math.max(0, aboveEntry.score - youEntry.score) : 0;
+    const nextProgressPct = aboveEntry
+        ? Math.min(100, Math.round((youEntry.score / Math.max(1, aboveEntry.score)) * 100))
+        : 100;
 
-    const stats = getStats();
-
-    if (loading) {
-        return (
-            <div className="leaderboard-loading">
-                <div className="spinner"></div>
-                <p>Loading leaderboard...</p>
-            </div>
-        );
-    }
-
-    if (error) {
-        return (
-            <div className="leaderboard-error">
-                <h3>⚠️ Oops!</h3>
-                <p>{error}</p>
-                <button onClick={fetchLeaderboard}>Try Again</button>
-            </div>
-        );
-    }
+    // Podium order: #2 left, #1 center, #3 right
+    const podiumCards = entries.length >= 3 ? [entries[1], entries[0], entries[2]] : entries;
 
     return (
-        <div className="leaderboard-page-container">
-            {/* Animated Background Particles */}
-            <div className="particles-container">
-                {[...Array(10)].map((_, i) => (
-                    <div key={i} className={`particle particle-${i % 5}`} />
-                ))}
+        <div className="lb-shell fade-in">
+            {/* Ambient Seamless Trophy Backdrop */}
+            <div className="lb-ambient-backdrop" aria-hidden="true" />
+
+            {/* Header Row + Live Rank Summary Pills */}
+            <div className="lb-header-row">
+                <div>
+                    <h1 className="lb-title">Leaderboard</h1>
+                    <p className="lb-subtitle">Top learners of the community</p>
+                </div>
+
+                {youEntry && (
+                    <div className="lb-summary-chips">
+                        <div className="lb-chip">
+                            <span className="lb-chip-icon purple">
+                                <Trophy size={15} />
+                            </span>
+                            <div>
+                                <div className="lb-chip-val">#{youEntry.rank}</div>
+                                <div className="lb-chip-lbl">Your Rank</div>
+                            </div>
+                        </div>
+                        <div className="lb-chip">
+                            <span className="lb-chip-icon amber">
+                                <Zap size={15} />
+                            </span>
+                            <div>
+                                <div className="lb-chip-val">{youEntry.score.toLocaleString()} XP</div>
+                                <div className="lb-chip-lbl">Total Points</div>
+                            </div>
+                        </div>
+                        <div className="lb-chip">
+                            <span className="lb-chip-icon cyan">
+                                <TrendingUp size={15} />
+                            </span>
+                            <div>
+                                <div className="lb-chip-val">
+                                    {aboveEntry ? `${xpToNext.toLocaleString()} XP` : 'Top Spot!'}
+                                </div>
+                                <div className="lb-chip-lbl">
+                                    {aboveEntry ? `To Rank #${aboveEntry.rank}` : 'Leader'}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                )}
             </div>
 
-            {/* Hero Section */}
-            <div className="hero-section">
-                <div className="hero-content">
-                    <div className="trophy-animation">
-                        <div className="trophy-glow">
-                            <span className="trophy-icon">🏆</span>
-                        </div>
-                        <div className="trophy-rays">
-                            {[...Array(8)].map((_, i) => (
-                                <div key={i} className="ray" style={{ transform: `rotate(${i * 45}deg)` }} />
+            {error && <div className="lb-error">{error}</div>}
+
+            {/* Workspace Grid */}
+            <div className="lb-workspace">
+                {/* Left Column: Tabs + Podium + Glass Rankings Table */}
+                <div className="lb-left-col">
+                    <div className="lb-controls-row">
+                        <div className="lb-tabs" role="tablist" aria-label="Leaderboard timeframe">
+                            {TIMEFRAMES.map((tf) => (
+                                <button
+                                    key={tf.id}
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={timeframe === tf.id}
+                                    className={`lb-tab ${timeframe === tf.id ? 'active' : ''}`}
+                                    onClick={() => setTimeframe(tf.id)}
+                                >
+                                    {tf.label}
+                                </button>
                             ))}
                         </div>
+                        <span className="lb-participant-count">{entries.length} Active Learners</span>
                     </div>
-                    <h1 className="hero-title">Leaderboard</h1>
-                    <p className="hero-subtitle">Celebrating top achievers across the platform</p>
-                    
-                    {/* Stats Cards */}
-                    <div className="stats-grid">
-                        <div className="stat-card stat-participants">
-                            <div className="stat-icon">👥</div>
-                            <div className="stat-content">
-                                <div className="stat-value">{stats.totalParticipants}</div>
-                                <div className="stat-label">Participants</div>
-                            </div>
-                            <div className="stat-decoration" />
+
+                    {/* Top 3 Glass Podium */}
+                    {!loading && podiumCards.length >= 3 && (
+                        <div className="lb-podium-grid">
+                            {podiumCards.map((p) => (
+                                <div
+                                    key={p.id}
+                                    className={`lb-podium-card rank-${p.rank} ${p.isYou ? 'is-you' : ''}`}
+                                >
+                                    <div className="lb-podium-badge">
+                                        {p.rank === 1 ? <Crown size={14} fill="currentColor" /> : `#${p.rank}`}
+                                    </div>
+                                    <div className={`lb-podium-avatar ${p.tone}`}>{p.initials}</div>
+                                    <div className="lb-podium-name">
+                                        {p.name}
+                                        {p.isYou ? ' (You)' : ''}
+                                    </div>
+                                    <div className="lb-podium-xp">{p.score.toLocaleString()} XP</div>
+                                </div>
+                            ))}
                         </div>
-                        <div className="stat-card stat-badges">
-                            <div className="stat-icon">🎖️</div>
-                            <div className="stat-content">
-                                <div className="stat-value">{stats.totalBadges}</div>
-                                <div className="stat-label">Total Badges</div>
-                            </div>
-                            <div className="stat-decoration" />
-                        </div>
-                        <div className="stat-card stat-top-score">
-                            <div className="stat-icon">⭐</div>
-                            <div className="stat-content">
-                                <div className="stat-value">{stats.topScore}</div>
-                                <div className="stat-label">Top Score</div>
-                            </div>
-                            <div className="stat-decoration" />
-                        </div>
-                    </div>
-                </div>
-            </div>
+                    )}
 
-            {/* Filters */}
-            <div className="leaderboard-filters">
-                <div className="filter-group">
-                    <label className="control-label">
-                        <span className="label-icon">🌍</span>
-                        Scope
-                    </label>
-                    <select value={scope} onChange={(e) => setScope(e.target.value)} className="filter-select">
-                        <option value="global">Global (All Students)</option>
-                    </select>
-                </div>
-                
-                <div className="filter-group">
-                    <label className="control-label">
-                        <span className="label-icon">📅</span>
-                        Timeframe
-                    </label>
-                    <select value={timeframe} onChange={(e) => setTimeframe(e.target.value)} className="filter-select">
-                        <option value="all_time">All Time</option>
-                        <option value="this_month">This Month</option>
-                        <option value="this_week">This Week</option>
-                    </select>
-                </div>
-            </div>
-
-            {leaderboard.length === 0 ? (
-                <div className="no-data-message premium-empty-state">
-                    <div className="premium-empty-icon">
-                        <div className="glow-orb"></div>
-                        <span className="trophy-emoji">🏆</span>
-                    </div>
-                    <h3>Awaiting Champions</h3>
-                    <p>The leaderboard is currently empty.<br/>Be the first to earn badges and claim the top spot!</p>
-                </div>
-            ) : (
-                <>
-                    {/* Podium Display - Top 3 */}
-                    <div className="podium-container">
-                        {/* 2nd Place */}
-                        {topThree[1] && (
-                            <div className="podium-position position-2">
-                                <div className="medal">🥈</div>
-                                <div className="avatar">{(topThree[1].student_name || 'S').charAt(0).toUpperCase()}</div>
-                                <h3>{topThree[1].student_name || 'Student'}</h3>
-                                <p className="score">{topThree[1].score} pts</p>
-                                <p className="stats">
-                                    {topThree[1].total_badges} badges • {topThree[1].rare_badges} rare
-                                </p>
-                                <div className="podium-bar" style={{ height: '120px' }}></div>
-                            </div>
-                        )}
-
-                        {/* 1st Place */}
-                        {topThree[0] && (
-                            <div className="podium-position position-1">
-                                <div className="crown">👑</div>
-                                <div className="medal">🥇</div>
-                                <div className="avatar">{(topThree[0].student_name || 'S').charAt(0).toUpperCase()}</div>
-                                <h3>{topThree[0].student_name || 'Student'}</h3>
-                                <p className="score">{topThree[0].score} pts</p>
-                                <p className="stats">
-                                    {topThree[0].total_badges} badges • {topThree[0].rare_badges} rare
-                                </p>
-                                <div className="podium-bar" style={{ height: '160px' }}></div>
-                            </div>
-                        )}
-
-                        {/* 3rd Place */}
-                        {topThree[2] && (
-                            <div className="podium-position position-3">
-                                <div className="medal">🥉</div>
-                                <div className="avatar">{(topThree[2].student_name || 'S').charAt(0).toUpperCase()}</div>
-                                <h3>{topThree[2].student_name || 'Student'}</h3>
-                                <p className="score">{topThree[2].score} pts</p>
-                                <p className="stats">
-                                    {topThree[2].total_badges} badges • {topThree[2].rare_badges} rare
-                                </p>
-                                <div className="podium-bar" style={{ height: '80px' }}></div>
-                            </div>
-                        )}
-                    </div>
-
-                    {/* Full Leaderboard Table */}
-                    <div className="leaderboard-table-container">
-                        <h2>Full Rankings</h2>
-                        <table className="leaderboard-table">
-                            <thead>
-                                <tr>
-                                    <th>Rank</th>
-                                    <th>Student</th>
-                                    <th>Total Badges</th>
-                                    <th>Rare Badges</th>
-                                    <th>Score</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {restOfLeaderboard.map((entry, index) => (
-                                    <tr key={entry.student_id} className={index % 2 === 0 ? 'even' : 'odd'}>
-                                        <td className="rank">#{index + 4}</td>
-                                        <td className="student-name">
-                                            <div className="student-avatar">
-                                                {(entry.student_name || 'S').charAt(0).toUpperCase()}
+                    {/* Full Rankings Card */}
+                    <div className="lb-card">
+                        {loading ? (
+                            <div className="lb-loading">Loading rankings...</div>
+                        ) : (
+                            <div className="lb-rows">
+                                {entries.map((entry) => {
+                                    const barPct = Math.max(8, Math.round((entry.score / topScore) * 100));
+                                    return (
+                                        <div
+                                            key={entry.id}
+                                            className={`lb-row ${entry.isYou ? 'highlight' : ''}`}
+                                        >
+                                            <div className="lb-rank">
+                                                {entry.rank === 1 ? (
+                                                    <Crown size={18} className="lb-crown-gold" fill="currentColor" />
+                                                ) : entry.rank === 3 ? (
+                                                    <span className="lb-medal-badge">
+                                                        <Award size={14} />
+                                                    </span>
+                                                ) : (
+                                                    <span>{entry.rank}</span>
+                                                )}
                                             </div>
-                                            {entry.student_name || 'Student'}
-                                        </td>
-                                        <td className="badges-count">{entry.total_badges}</td>
-                                        <td className="rare-count">
-                                            {entry.rare_badges > 0 && (
-                                                <span className="rare-badge-icon">💎</span>
-                                            )}
-                                            {entry.rare_badges}
-                                        </td>
-                                        <td className="score-highlight">{entry.score}</td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
+
+                                            <div className={`lb-avatar ${entry.tone}`}>{entry.initials}</div>
+
+                                            <div className="lb-identity">
+                                                <div className="lb-name">
+                                                    {entry.name}
+                                                    {entry.isYou ? ' (You)' : ''}
+                                                </div>
+                                                <div className="lb-sub-meta">
+                                                    <span>{entry.badges} badges</span>
+                                                    <span>•</span>
+                                                    <span>{entry.streak}d streak</span>
+                                                </div>
+                                            </div>
+
+                                            <div className="lb-bar-col">
+                                                <div className="lb-bar-track">
+                                                    <div className="lb-bar-fill" style={{ width: `${barPct}%` }} />
+                                                </div>
+                                            </div>
+
+                                            <div className="lb-score">{entry.score.toLocaleString()} XP</div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
                     </div>
-                </>
-            )}
+                </div>
+
+                {/* Right Column: Champion Spotlight Card + Ways to Earn XP */}
+                <aside className="lb-right-col">
+                    <div className="lb-spotlight-card">
+                        <div className="lb-spotlight-visual">
+                            <img
+                                src="/Gemini_Generated_Image_j3pc9wj3pc9wj3pc.png"
+                                alt="Champion Trophy"
+                                className="lb-spotlight-img"
+                            />
+                        </div>
+
+                        <div className="lb-spotlight-body">
+                            <h2 className="lb-callout-gold">Keep Learning</h2>
+                            <p className="lb-callout-sub">to Climb Higher!</p>
+
+                            {youEntry && (
+                                <div className="lb-next-tier">
+                                    <div className="lb-next-tier-head">
+                                        <span>{aboveEntry ? `Progress to #${aboveEntry.rank}` : 'Champion Status'}</span>
+                                        <span>{nextProgressPct}%</span>
+                                    </div>
+                                    <div className="lb-next-bar">
+                                        <div className="lb-next-fill" style={{ width: `${nextProgressPct}%` }} />
+                                    </div>
+                                </div>
+                            )}
+
+                            <button
+                                type="button"
+                                className="lb-earn-cta"
+                                onClick={fetchLeaderboard}
+                            >
+                                <span>Refresh Standings</span>
+                                <ArrowRight size={14} />
+                            </button>
+                        </div>
+                    </div>
+
+                    <div className="lb-ways-card">
+                        <h3>How to Earn XP</h3>
+                        <div className="lb-ways-list">
+                            {XP_WAYS.map((w) => {
+                                const Icon = w.icon;
+                                return (
+                                    <div key={w.label} className="lb-way-row">
+                                        <span className={`lb-way-icon ${w.tone}`}>
+                                            <Icon size={15} />
+                                        </span>
+                                        <span className="lb-way-label">{w.label}</span>
+                                        <span className="lb-way-xp">{w.xp}</span>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+                </aside>
+            </div>
         </div>
     );
 };

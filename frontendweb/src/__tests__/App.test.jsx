@@ -18,9 +18,6 @@ vi.mock('../components/Sidebar', () => ({
 vi.mock('../components/Header', () => ({
     Header: ({ userRole }) => <div data-testid="header" data-role={userRole} />,
 }));
-vi.mock('../components/OnboardingScreen', () => ({
-    OnboardingScreen: () => <div data-testid="onboarding-screen" />,
-}));
 vi.mock('../components/LoginPage', () => ({
     LoginPage: () => <div data-testid="login-page">Login Page</div>,
 }));
@@ -58,6 +55,12 @@ describe('App routing, role guards, and session expiration', () => {
         window.location.hash = '';
         apiMocks.get.mockReset();
         apiMocks.post.mockReset();
+    });
+
+    it('renders LoginPage directly when unauthenticated without showing splash or onboarding', () => {
+        render(<App />);
+        expect(screen.getByTestId('login-page')).toBeInTheDocument();
+        expect(screen.queryByTestId('onboarding-screen')).not.toBeInTheDocument();
     });
 
     it('blocks non-admin user from restoring #/admin_teachers hash and falls back to StudentDashboard', async () => {

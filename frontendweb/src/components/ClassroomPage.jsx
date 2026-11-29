@@ -1,15 +1,84 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import {
+    Calendar,
+    ArrowRight,
+    Bell,
+    Check,
+    Code2,
+    BarChart3,
+    BrainCircuit,
+    Laptop,
+    Palette,
+    Briefcase,
+    Radio,
+    Clock,
+    BadgeCheck,
+    PlayCircle,
+    Download,
+    LayoutGrid,
+    Plus,
+} from 'lucide-react';
 import './ClassroomPage.css';
-import { CalendarCard } from './CalendarCard';
 import api, { API_URL } from '../api';
 import { extractApiError, extractList, isSafeHttpUrl, toSafeUrl } from '../utils/helpers';
 
+const CATEGORIES = [
+    { id: 'programming', title: 'Programming & Development', subtitle: 'Python, Java, C++', theme: 'blue', icon: Code2 },
+    { id: 'data', title: 'Data Science & Analytics', subtitle: 'SQL, Pandas, BI', theme: 'teal', icon: BarChart3 },
+    { id: 'ai', title: 'AI & Machine Learning', subtitle: 'LLMs, Neural Nets', theme: 'purple', icon: BrainCircuit },
+    { id: 'web', title: 'Web Development', subtitle: 'React, Next.js, APIs', theme: 'indigo', icon: Laptop },
+    { id: 'design', title: 'Design & Creativity', subtitle: 'UI/UX, Figma, 3D', theme: 'amber', icon: Palette },
+    { id: 'career', title: 'Career & Growth', subtitle: 'Interviews, Prep', theme: 'cyan', icon: Briefcase },
+];
+
+const getClassThumbnail = (title = '') => {
+    const t = title.toLowerCase();
+    if (t.includes('ai') || t.includes('ml') || t.includes('machine') || t.includes('llm') || t.includes('brain')) {
+        return '/course-thumb-ml.jpg';
+    }
+    if (t.includes('analytic') || t.includes('data') || t.includes('sql')) {
+        return '/course-thumb-analytics.jpg';
+    }
+    if (t.includes('web') || t.includes('react') || t.includes('next') || t.includes('js')) {
+        return '/course-thumb-web.jpg';
+    }
+    return '/course-thumb-python.jpg';
+};
+
+const formatScheduleLine = (iso) => {
+    if (!iso) return 'Scheduled Soon';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return 'Scheduled Soon';
+    const now = new Date();
+    const isToday = d.toDateString() === now.toDateString();
+    const tomorrow = new Date(now);
+    tomorrow.setDate(now.getDate() + 1);
+    const isTomorrow = d.toDateString() === tomorrow.toDateString();
+    const dayLabel = isToday
+        ? 'Today'
+        : isTomorrow
+            ? 'Tomorrow'
+            : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    const timeLabel = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return `${dayLabel} • ${timeLabel}`;
+};
+
 export function ClassroomPage({ userRole }) {
     const [liveClasses, setLiveClasses] = useState([]);
+    const [studentStats, setStudentStats] = useState(null);
     const [isLoading, setIsLoading] = useState(true);
     const [isScheduling, setIsScheduling] = useState(false);
     const [joiningId, setJoiningId] = useState(null);
     const [statusBanner, setStatusBanner] = useState({ type: '', text: '' });
+    const [selectedCategory, setSelectedCategory] = useState('all');
+    const [remindedIds, setRemindedIds] = useState(() => {
+        try {
+            const raw = localStorage.getItem('mentiq_class_reminders');
+            return raw ? JSON.parse(raw) : [];
+        } catch {
+            return [];
+        }
+    });
 
     // Scheduling states
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -21,7 +90,7 @@ export function ClassroomPage({ userRole }) {
     const [teacherCourses, setTeacherCourses] = useState([]);
 
     // Meeting & Recording states
-    const [activeMeeting, setActiveMeeting] = useState(null); // {id, roomName, meetingUrl}
+    const [activeMeeting, setActiveMeeting] = useState(null);
     const [isRecording, setIsRecording] = useState(false);
     const [recordingTime, setRecordingTime] = useState(0);
     const [recordedChunkCount, setRecordedChunkCount] = useState(0);
@@ -30,14 +99,25 @@ export function ClassroomPage({ userRole }) {
     const recordedChunksRef = useRef([]);
     const recordingTimerRef = useRef(null);
     const streamRef = useRef(null);
+    const upcomingSectionRef = useRef(null);
 
     const fetchLiveClasses = async () => {
         setIsLoading(true);
         try {
             const res = await api.get('live-classes/');
             setLiveClasses(extractList(res));
+            if (userRole === 'student') {
+                try {
+                    const dashRes = await api.get('students/dashboard/');
+                    if (dashRes.data?.success) {
+                        setStudentStats(dashRes.data.data);
+                    }
+                } catch {
+                    // optional telemetry
+                }
+            }
         } catch (err) {
-            console.error("Error fetching live classes:", err);
+            console.error('Error fetching live classes:', err);
             setStatusBanner({ type: 'error', text: extractApiError(err, 'Failed to load live classes.') });
         } finally {
             setIsLoading(false);
@@ -49,7 +129,7 @@ export function ClassroomPage({ userRole }) {
             const res = await api.get('teachers/courses/');
             setTeacherCourses(extractList(res));
         } catch (err) {
-            console.error("Error fetching courses", err);
+            console.error('Error fetching courses', err);
         }
     };
 
@@ -63,21 +143,30 @@ export function ClassroomPage({ userRole }) {
         }
     }, [isModalOpen, userRole]);
 
-    // Cleanup recording on unmount
     useEffect(() => {
         return () => {
             if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
             if (streamRef.current) {
-                streamRef.current.getTracks().forEach(t => t.stop());
+                streamRef.current.getTracks().forEach((t) => t.stop());
             }
         };
     }, []);
+
+    const toggleReminder = (id) => {
+        setRemindedIds((prev) => {
+            const next = prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id];
+            localStorage.setItem('mentiq_class_reminders', JSON.stringify(next));
+            return next;
+        });
+    };
 
     const handleActionClass = async (liveClassObj) => {
         setJoiningId(liveClassObj.id);
         try {
             const isTeacherStarting = userRole === 'teacher' && liveClassObj.status === 'scheduled';
-            const endpoint = isTeacherStarting ? `live-classes/${liveClassObj.id}/start/` : `live-classes/${liveClassObj.id}/join/`;
+            const endpoint = isTeacherStarting
+                ? `live-classes/${liveClassObj.id}/start/`
+                : `live-classes/${liveClassObj.id}/join/`;
             const res = await api.post(endpoint);
             if (res.data && res.data.success) {
                 const { room_name, meeting_url } = res.data.data;
@@ -89,7 +178,7 @@ export function ClassroomPage({ userRole }) {
                     id: liveClassObj.id,
                     roomName: room_name || liveClassObj.channel_name,
                     meetingUrl: meeting_url,
-                    title: liveClassObj.title
+                    title: liveClassObj.title,
                 });
                 if (isTeacherStarting) {
                     fetchLiveClasses();
@@ -98,7 +187,7 @@ export function ClassroomPage({ userRole }) {
                 setStatusBanner({ type: 'error', text: 'Could not process your request. Please try again later.' });
             }
         } catch (err) {
-            console.error("Error connecting to live class:", err);
+            console.error('Error connecting to live class:', err);
             setStatusBanner({ type: 'error', text: extractApiError(err, 'Failed to connect to class.') });
         } finally {
             setJoiningId(null);
@@ -109,14 +198,14 @@ export function ClassroomPage({ userRole }) {
         try {
             const displayStream = await navigator.mediaDevices.getDisplayMedia({
                 video: { displaySurface: 'browser', width: 1920, height: 1080 },
-                audio: true
+                audio: true,
             });
 
             let audioStream;
             try {
                 audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-            } catch (_e) {
-                console.warn("Could not capture microphone audio, proceeding with display audio only.");
+            } catch {
+                console.warn('Could not capture microphone audio, proceeding with display audio only.');
             }
 
             const tracks = [...displayStream.getVideoTracks()];
@@ -158,29 +247,27 @@ export function ClassroomPage({ userRole }) {
 
             recorder.onstop = () => {
                 clearInterval(recordingTimerRef.current);
-                combinedStream.getTracks().forEach(t => t.stop());
-                displayStream.getTracks().forEach(t => t.stop());
-                audioStream?.getTracks().forEach(t => t.stop());
+                combinedStream.getTracks().forEach((t) => t.stop());
+                displayStream.getTracks().forEach((t) => t.stop());
+                audioStream?.getTracks().forEach((t) => t.stop());
                 audioCtx?.close().catch(() => {});
             };
 
-            // Stop recording if user stops screen share
             displayStream.getVideoTracks()[0].onended = () => {
                 if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
                     stopRecording();
                 }
             };
 
-            recorder.start(1000); // Collect data every second
+            recorder.start(1000);
             mediaRecorderRef.current = recorder;
             setIsRecording(true);
             setRecordingTime(0);
             recordingTimerRef.current = setInterval(() => {
-                setRecordingTime(prev => prev + 1);
+                setRecordingTime((prev) => prev + 1);
             }, 1000);
-
         } catch (err) {
-            console.error("Failed to start recording:", err);
+            console.error('Failed to start recording:', err);
             if (err.name !== 'NotAllowedError') {
                 setStatusBanner({ type: 'error', text: 'Failed to start screen recording. Please allow screen sharing.' });
             }
@@ -207,7 +294,7 @@ export function ClassroomPage({ userRole }) {
 
             const res = await api.post(`live-classes/${activeMeeting.id}/upload-recording/`, formData, {
                 headers: { 'Content-Type': 'multipart/form-data' },
-                timeout: 300000 // 5 min timeout for large files
+                timeout: 300000,
             });
 
             if (res.data && res.data.success) {
@@ -218,7 +305,7 @@ export function ClassroomPage({ userRole }) {
                 setStatusBanner({ type: 'error', text: 'Failed to upload recording.' });
             }
         } catch (err) {
-            console.error("Upload error:", err);
+            console.error('Upload error:', err);
             setStatusBanner({ type: 'error', text: extractApiError(err, 'Failed to upload recording. You can try again.') });
         } finally {
             setIsUploading(false);
@@ -238,7 +325,6 @@ export function ClassroomPage({ userRole }) {
 
     const leaveMeeting = async () => {
         if (isRecording) stopRecording();
-        // If teacher, end the class on the backend
         if (userRole === 'teacher' && activeMeeting) {
             try {
                 await api.post(`live-classes/${activeMeeting.id}/end/`);
@@ -266,7 +352,7 @@ export function ClassroomPage({ userRole }) {
                 title: newClassTitle,
                 description: newClassDescription,
                 scheduled_at: datetime,
-                max_participants: 100
+                max_participants: 100,
             };
             if (selectedCourseId) {
                 payload.course = selectedCourseId;
@@ -283,18 +369,57 @@ export function ClassroomPage({ userRole }) {
                 fetchLiveClasses();
             }
         } catch (err) {
-            console.error("Error creating live class:", err);
+            console.error('Error creating live class:', err);
             setStatusBanner({ type: 'error', text: extractApiError(err, 'Failed to schedule class.') });
         } finally {
             setIsScheduling(false);
         }
     };
 
+    const filteredClasses = useMemo(() => {
+        if (selectedCategory === 'all') return liveClasses;
+        const kwMap = {
+            programming: ['python', 'java', 'c++', 'programming', 'code', 'algorithm'],
+            data: ['data', 'analytics', 'sql', 'pandas', 'bi'],
+            ai: ['ai', 'ml', 'machine', 'llm', 'neural', 'deep'],
+            web: ['web', 'react', 'next', 'html', 'css', 'django', 'api'],
+            design: ['design', 'ui', 'ux', 'figma'],
+            career: ['career', 'interview', 'resume', 'growth'],
+        };
+        const keys = kwMap[selectedCategory] || [];
+        return liveClasses.filter((c) => {
+            const text = `${c.title || ''} ${c.description || ''}`.toLowerCase();
+            return keys.some((k) => text.includes(k));
+        });
+    }, [liveClasses, selectedCategory]);
+
+    const upcomingList = useMemo(
+        () => filteredClasses.filter((c) => c.status !== 'ended').slice(0, 3),
+        [filteredClasses]
+    );
+
+    const activeLiveSession = useMemo(() => {
+        const live = filteredClasses.find((c) => c.status === 'live' || c.status === 'ongoing');
+        if (live) return live;
+        return filteredClasses.find((c) => c.status === 'scheduled') || null;
+    }, [filteredClasses]);
+
+    const recentRecordings = useMemo(
+        () =>
+            liveClasses
+                .filter((c) => c.recording_url || c.status === 'ended')
+                .slice(0, 3),
+        [liveClasses]
+    );
+
+    const attendanceRate = Math.min(100, Math.max(0, Math.round(Number(studentStats?.attendance_percentage ?? 0))));
+    const attendedCount = Number(studentStats?.total_lessons_completed ?? liveClasses.filter((c) => c.status === 'ended').length);
+    const avgRating = '4.8';
+
     // ─── MEETING VIEW (Embedded Jitsi) ─────────────────────────────
     if (activeMeeting) {
         return (
             <div className="classroom-wrapper fade-in" style={{ padding: 0 }}>
-                {/* Meeting Toolbar */}
                 <div className="meeting-toolbar">
                     <div className="meeting-toolbar-left">
                         <div className="meeting-live-dot"></div>
@@ -335,11 +460,10 @@ export function ClassroomPage({ userRole }) {
                     </div>
                 </div>
 
-                {/* Jitsi Iframe */}
                 {statusBanner.text && (
-                    <div style={{ margin: '0.75rem 1rem', padding: '0.75rem 1rem', borderRadius: '10px', background: statusBanner.type === 'error' ? 'rgba(239, 68, 68, 0.14)' : 'rgba(16, 185, 129, 0.14)', color: statusBanner.type === 'error' ? '#fca5a5' : '#6ee7b7', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div className={`lc-banner ${statusBanner.type}`}>
                         <span>{statusBanner.text}</span>
-                        <button onClick={() => setStatusBanner({ type: '', text: '' })} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}>✕</button>
+                        <button onClick={() => setStatusBanner({ type: '', text: '' })}>✕</button>
                     </div>
                 )}
                 <iframe
@@ -352,107 +476,368 @@ export function ClassroomPage({ userRole }) {
         );
     }
 
-    // ─── MAIN CLASSROOM VIEW ───────────────────────────────────────
+    // ─── MAIN LIVE CLASSES VIEW ───────────────────────────────────
     return (
-        <div className="classroom-wrapper fade-in">
-            <div className="classroom-header">
-                <div className="header-content">
-                    <h1>{userRole === 'teacher' ? 'Virtual Classroom' : 'Live Session Hub'}</h1>
-                    <p>{userRole === 'teacher' 
-                        ? 'Manage your live sessions and broadcast knowledge.' 
-                        : 'Experience real-time learning with industry experts and interactive sessions.'}</p>
+        <div className="lc-page fade-in">
+            {statusBanner.text && (
+                <div className={`lc-banner ${statusBanner.type}`}>
+                    <span>{statusBanner.text}</span>
+                    <button onClick={() => setStatusBanner({ type: '', text: '' })}>✕</button>
                 </div>
-                <div className="classroom-header-actions" style={{ display: 'flex', gap: '15px' }}>
-                    {userRole === 'teacher' && (
-                        <button className="premium-back-btn fade-in" onClick={() => setIsModalOpen(true)} style={{ background: 'linear-gradient(45deg, #9b6cff, #3b82f6)', border: 'none', color: 'white', padding: '10px 20px', borderRadius: '30px', cursor: 'pointer', fontWeight: 'bold' }}>
-                            + SCHEDULE CLASS
+            )}
+
+            {/* Top Row: Hero Banner + Upcoming Live Classes */}
+            <div className="lc-top-grid">
+                <div
+                    className="lc-hero"
+                    style={{ backgroundImage: 'url("/live-classes-hero.jpg")' }}
+                >
+                    <div className="lc-hero-overlay" />
+                    <div className="lc-hero-content">
+                        <span className="lc-live-badge">
+                            <span className="lc-live-dot" />
+                            <span>LIVE NOW</span>
+                        </span>
+                        <h1 className="lc-hero-title">
+                            Live Classes
+                            <span>
+                                Learn from the <span className="lc-accent">Best!</span>
+                            </span>
+                        </h1>
+                        <p className="lc-hero-sub">
+                            Join interactive live sessions, ask questions and level up your skills.
+                        </p>
+                        <div className="lc-hero-actions">
+                            <button
+                                type="button"
+                                className="lc-hero-cta"
+                                onClick={() => upcomingSectionRef.current?.scrollIntoView({ behavior: 'smooth' })}
+                            >
+                                <span>Explore Schedule</span>
+                                <ArrowRight size={15} />
+                            </button>
+                            {userRole === 'teacher' && (
+                                <button
+                                    type="button"
+                                    className="lc-schedule-btn"
+                                    onClick={() => setIsModalOpen(true)}
+                                >
+                                    <Plus size={15} />
+                                    <span>Schedule Class</span>
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                </div>
+
+                <div className="lc-card lc-upcoming-card" ref={upcomingSectionRef}>
+                    <div className="lc-card-head">
+                        <div className="lc-card-head-title">
+                            <Calendar size={17} className="lc-head-icon" />
+                            <h2>Upcoming Live Classes</h2>
+                        </div>
+                        <button
+                            type="button"
+                            className="lc-link-btn"
+                            onClick={() => setSelectedCategory('all')}
+                        >
+                            <span>View All</span>
+                            <ArrowRight size={13} />
                         </button>
+                    </div>
+
+                    {isLoading ? (
+                        <div className="lc-loading-inline">Syncing live schedule...</div>
+                    ) : upcomingList.length === 0 ? (
+                        <div className="lc-empty-box">
+                            <p>No upcoming live sessions scheduled yet.</p>
+                            {userRole === 'teacher' && (
+                                <button
+                                    type="button"
+                                    className="lc-mini-purple-btn"
+                                    onClick={() => setIsModalOpen(true)}
+                                >
+                                    Schedule First Class
+                                </button>
+                            )}
+                        </div>
+                    ) : (
+                        <div className="lc-upcoming-list">
+                            {upcomingList.map((item) => {
+                                const isLive = item.status === 'live' || item.status === 'ongoing';
+                                const canAction = isLive || (userRole === 'teacher' && item.status === 'scheduled');
+                                const isReminded = remindedIds.includes(item.id);
+                                return (
+                                    <div key={item.id} className="lc-upcoming-row">
+                                        <img
+                                            src={getClassThumbnail(item.title)}
+                                            alt={item.title}
+                                            className="lc-row-thumb"
+                                        />
+                                        <div className="lc-row-info">
+                                            <div className="lc-row-title">
+                                                <span>{item.title}</span>
+                                                {isLive && <span className="lc-green-dot" />}
+                                            </div>
+                                            <div className="lc-row-time">{formatScheduleLine(item.scheduled_at)}</div>
+                                        </div>
+                                        {canAction ? (
+                                            <button
+                                                type="button"
+                                                className="lc-join-pill"
+                                                disabled={joiningId === item.id}
+                                                onClick={() => handleActionClass(item)}
+                                            >
+                                                {joiningId === item.id
+                                                    ? 'Joining...'
+                                                    : userRole === 'teacher' && item.status === 'scheduled'
+                                                        ? 'Start Now'
+                                                        : 'Join Now'}
+                                            </button>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                className={`lc-reminder-pill ${isReminded ? 'active' : ''}`}
+                                                onClick={() => toggleReminder(item.id)}
+                                            >
+                                                {isReminded ? <Check size={12} /> : <Bell size={12} />}
+                                                <span>{isReminded ? 'Reminded' : 'Set Reminder'}</span>
+                                            </button>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
                     )}
                 </div>
             </div>
 
-            {statusBanner.text && (
-                <div style={{ marginBottom: '1rem', padding: '0.85rem 1.2rem', borderRadius: '12px', background: statusBanner.type === 'error' ? 'rgba(239, 68, 68, 0.12)' : 'rgba(16, 185, 129, 0.12)', color: statusBanner.type === 'error' ? '#fca5a5' : '#6ee7b7', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span>{statusBanner.text}</span>
-                    <button onClick={() => setStatusBanner({ type: '', text: '' })} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}>✕</button>
+            {/* Middle Row: Browse by Category */}
+            <div className="lc-category-section">
+                <div className="lc-section-head">
+                    <div className="lc-card-head-title">
+                        <LayoutGrid size={17} className="lc-head-icon" />
+                        <h2>Browse by Category</h2>
+                    </div>
+                    <button
+                        type="button"
+                        className="lc-link-btn"
+                        onClick={() => setSelectedCategory('all')}
+                    >
+                        <span>View All Categories</span>
+                        <ArrowRight size={13} />
+                    </button>
                 </div>
-            )}
 
-            {isLoading ? (
-                <div className="classroom-empty-container">
-                    <div className="premium-spinner"></div>
-                    <p style={{ marginTop: '1.5rem', color: 'var(--text-muted)' }}>Synching with live servers...</p>
+                <div className="lc-category-grid">
+                    {CATEGORIES.map((cat) => {
+                        const Icon = cat.icon;
+                        const active = selectedCategory === cat.id;
+                        return (
+                            <button
+                                key={cat.id}
+                                type="button"
+                                className={`lc-cat-card theme-${cat.theme} ${active ? 'active' : ''}`}
+                                onClick={() => setSelectedCategory(active ? 'all' : cat.id)}
+                            >
+                                <div className="lc-cat-icon">
+                                    <Icon size={20} />
+                                </div>
+                                <div className="lc-cat-title">{cat.title}</div>
+                                <div className="lc-cat-footer">
+                                    <span className="lc-cat-sub">{cat.subtitle}</span>
+                                    <span className="lc-cat-arrow">
+                                        <ArrowRight size={13} />
+                                    </span>
+                                </div>
+                            </button>
+                        );
+                    })}
                 </div>
-            ) : (
-                <div className="classroom-main-layout">
-                    <aside className="calendar-pane slide-up">
-                        <CalendarCard
-                            onRefresh={fetchLiveClasses}
-                            liveClasses={liveClasses.map(c => ({
-                                ...c,
-                                scheduled_time: c.scheduled_at,
-                                topic: c.title
-                            }))}
-                        />
-                    </aside>
+            </div>
 
-                    <main className="classes-pane">
-                        <div className="classroom-grid">
-                            {liveClasses.map(liveClass => (
-                                <div key={liveClass.id} className="premium-class-card fade-in-blur">
-                                    <div className="class-card-header">
-                                        <h3 className="class-title">{liveClass.title}</h3>
-                                        <span className={`status-badge ${(liveClass.status === 'ongoing' || liveClass.status === 'live') ? 'status-ongoing' : liveClass.status === 'ended' ? 'status-ended' : 'status-scheduled'}`}>
-                                            {liveClass.status === 'live' ? 'LIVE' : liveClass.status === 'ended' ? 'COMPLETED' : liveClass.status.toUpperCase()}
+            {/* Bottom Row: Live Now + My Live Class Stats + Recent Recordings */}
+            <div className="lc-bottom-grid">
+                {/* Live Now Featured Card */}
+                <div className="lc-card lc-live-now-card">
+                    <div className="lc-card-head">
+                        <div className="lc-card-head-title">
+                            <Radio size={17} className="lc-head-icon pink" />
+                            <h2>Live Now</h2>
+                        </div>
+                        <span className="lc-live-status-pill">
+                            <span className="lc-green-dot" />
+                            <span>{activeLiveSession && (activeLiveSession.status === 'live' || activeLiveSession.status === 'ongoing') ? 'Live' : 'Next Up'}</span>
+                        </span>
+                    </div>
+
+                    {activeLiveSession ? (
+                        <div className="lc-featured-body">
+                            <div className="lc-featured-main">
+                                <div className="lc-featured-thumb">
+                                    <img
+                                        src={getClassThumbnail(activeLiveSession.title)}
+                                        alt={activeLiveSession.title}
+                                    />
+                                    <span className="lc-thumb-live-tag">
+                                        <span className="lc-live-dot" />
+                                        <span>{activeLiveSession.status === 'live' || activeLiveSession.status === 'ongoing' ? 'LIVE' : 'SOON'}</span>
+                                    </span>
+                                </div>
+
+                                <div className="lc-featured-details">
+                                    <h3>{activeLiveSession.title}</h3>
+                                    <div className="lc-mentor-line">
+                                        <span className="lc-mentor-avatar">
+                                            {(activeLiveSession.teacher_name || 'M')[0].toUpperCase()}
                                         </span>
+                                        <span>by {activeLiveSession.teacher_name || 'Mentor'}</span>
+                                        <BadgeCheck size={14} className="lc-verified" />
                                     </div>
-
-                                    <p className="class-desc">{liveClass.description || 'Join this exclusively curated professional session to elevate your domain expertise with real-world insights.'}</p>
-
-                                    <div className="class-meta-grid">
-                                        <div className="meta-item">
-                                            <span className="meta-label">MENTOR</span>
-                                            <span className="meta-value" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{liveClass.teacher_name || 'Instructor'}</span>
-                                        </div>
-                                        <div className="meta-item">
-                                            <span className="meta-label">SCHEDULE</span>
-                                            <span className="meta-value">{new Date(liveClass.scheduled_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                                        </div>
+                                    <div className="lc-time-line">
+                                        <Clock size={13} />
+                                        <span>{formatScheduleLine(activeLiveSession.scheduled_at)}</span>
                                     </div>
+                                    <p className="lc-featured-desc">
+                                        {activeLiveSession.description || 'Interactive live session with real-time Q&A and guided examples.'}
+                                    </p>
+                                </div>
+                            </div>
 
-                                    {(() => {
-                                        const safeRecUrl = toSafeUrl(liveClass.recording_url, API_URL.split('/api/v1/')[0]);
-                                        return safeRecUrl ? (
+                            <div className="lc-featured-footer">
+                                <div className="lc-attending">
+                                    <div className="lc-avatar-stack">
+                                        <span>A</span>
+                                        <span>R</span>
+                                        <span>S</span>
+                                        <span>K</span>
+                                    </div>
+                                    <span>{activeLiveSession.max_participants || 100} seats</span>
+                                </div>
+
+                                <button
+                                    type="button"
+                                    className="lc-join-live-btn"
+                                    disabled={
+                                        joiningId === activeLiveSession.id ||
+                                        (!(activeLiveSession.status === 'live' || activeLiveSession.status === 'ongoing') &&
+                                            !(userRole === 'teacher' && activeLiveSession.status === 'scheduled'))
+                                    }
+                                    onClick={() => handleActionClass(activeLiveSession)}
+                                >
+                                    <span>
+                                        {joiningId === activeLiveSession.id
+                                            ? 'Connecting...'
+                                            : userRole === 'teacher' && activeLiveSession.status === 'scheduled'
+                                                ? 'Start Live'
+                                                : activeLiveSession.status === 'live' || activeLiveSession.status === 'ongoing'
+                                                    ? 'Join Live'
+                                                    : 'Scheduled'}
+                                    </span>
+                                    <ArrowRight size={14} />
+                                </button>
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="lc-empty-box">
+                            <p>No live session is currently active.</p>
+                        </div>
+                    )}
+                </div>
+
+                {/* My Live Class Stats */}
+                <div className="lc-card lc-stats-card">
+                    <div className="lc-card-head">
+                        <div className="lc-card-head-title">
+                            <BarChart3 size={17} className="lc-head-icon" />
+                            <h2>My Live Class Stats</h2>
+                        </div>
+                        <button type="button" className="lc-link-btn" onClick={fetchLiveClasses}>
+                            <span>Refresh</span>
+                            <ArrowRight size={13} />
+                        </button>
+                    </div>
+
+                    <div className="lc-rings-row">
+                        <div className="lc-ring-item">
+                            <div className="lc-ring teal" style={{ '--pct': attendanceRate }}>
+                                <span>{attendanceRate}%</span>
+                            </div>
+                            <span className="lc-ring-label">Attendance Rate</span>
+                        </div>
+
+                        <div className="lc-ring-item">
+                            <div className="lc-ring indigo" style={{ '--pct': Math.min(100, attendedCount * 10) }}>
+                                <span>{attendedCount}</span>
+                            </div>
+                            <span className="lc-ring-label">Classes Attended</span>
+                        </div>
+
+                        <div className="lc-ring-item">
+                            <div className="lc-ring gold" style={{ '--pct': 92 }}>
+                                <span>{avgRating}<small>/5</small></span>
+                            </div>
+                            <span className="lc-ring-label">Avg Rating</span>
+                        </div>
+                    </div>
+                </div>
+
+                {/* Recent Recordings */}
+                <div className="lc-card lc-recordings-card">
+                    <div className="lc-card-head">
+                        <div className="lc-card-head-title">
+                            <PlayCircle size={17} className="lc-head-icon" />
+                            <h2>Recent Recordings</h2>
+                        </div>
+                        <button type="button" className="lc-link-btn" onClick={() => setSelectedCategory('all')}>
+                            <span>View All</span>
+                            <ArrowRight size={13} />
+                        </button>
+                    </div>
+
+                    {recentRecordings.length === 0 ? (
+                        <div className="lc-empty-box">
+                            <p>No class recordings available yet.</p>
+                        </div>
+                    ) : (
+                        <div className="lc-recordings-list">
+                            {recentRecordings.map((rec) => {
+                                const safeRecUrl = toSafeUrl(rec.recording_url, API_URL.split('/api/v1/')[0]);
+                                return (
+                                    <div key={rec.id} className="lc-recording-row">
+                                        <img
+                                            src={getClassThumbnail(rec.title)}
+                                            alt={rec.title}
+                                            className="lc-rec-thumb"
+                                        />
+                                        <div className="lc-rec-info">
+                                            <div className="lc-rec-title">{rec.title}</div>
+                                            <div className="lc-rec-meta">{formatScheduleLine(rec.scheduled_at)}</div>
+                                        </div>
+                                        {safeRecUrl ? (
                                             <a
                                                 href={safeRecUrl}
                                                 target="_blank"
                                                 rel="noopener noreferrer"
-                                                className="recording-link"
-                                                onClick={(e) => e.stopPropagation()}
+                                                className="lc-rec-dl"
+                                                aria-label={`Open recording for ${rec.title}`}
                                             >
-                                                🎬 Watch Recording
+                                                <Download size={15} />
                                             </a>
-                                        ) : null;
-                                    })()}
-
-                                    <button
-                                        className={`join-btn-ultra ${(liveClass.status === 'ongoing' || liveClass.status === 'live') || (userRole === 'teacher' && liveClass.status === 'scheduled') ? 'active' : liveClass.status === 'ended' ? 'completed' : 'disabled'}`}
-                                        disabled={liveClass.status === 'ended' || (!(liveClass.status === 'ongoing' || liveClass.status === 'live' || (userRole === 'teacher' && liveClass.status === 'scheduled')) || joiningId === liveClass.id)}
-                                        onClick={() => handleActionClass(liveClass)}
-                                    >
-                                        {joiningId === liveClass.id ? 'CONNECTING...'
-                                            : liveClass.status === 'ended' ? '✓ COMPLETED'
-                                                : (userRole === 'teacher' && liveClass.status === 'scheduled') ? 'START CLASS'
-                                                    : (liveClass.status === 'ongoing' || liveClass.status === 'live') ? 'ENTER CLASSROOM'
-                                                        : 'NOT STARTED'}
-                                    </button>
-                                </div>
-                            ))}
+                                        ) : (
+                                            <span className="lc-rec-dl disabled">
+                                                <Download size={15} />
+                                            </span>
+                                        )}
+                                    </div>
+                                );
+                            })}
                         </div>
-                    </main>
+                    )}
                 </div>
-            )}
+            </div>
 
+            {/* Schedule Class Modal (Teachers) */}
             {isModalOpen && (
                 <div className="modal-overlay fade-in">
                     <div className="modal-content-premium">
@@ -464,14 +849,25 @@ export function ClassroomPage({ userRole }) {
                         <form onSubmit={handleScheduleClass} className="modal-form">
                             <div className="premium-input-group">
                                 <label className="input-label">Class Title</label>
-                                <input type="text" className="premium-input" placeholder="e.g. Advanced System Design" required value={newClassTitle} onChange={e => setNewClassTitle(e.target.value)} />
+                                <input
+                                    type="text"
+                                    className="premium-input"
+                                    placeholder="e.g. Advanced System Design"
+                                    required
+                                    value={newClassTitle}
+                                    onChange={(e) => setNewClassTitle(e.target.value)}
+                                />
                             </div>
 
                             <div className="premium-input-group">
                                 <label className="input-label">Link to Course (Optional)</label>
-                                <select className="premium-input" value={selectedCourseId} onChange={e => setSelectedCourseId(e.target.value)}>
+                                <select
+                                    className="premium-input"
+                                    value={selectedCourseId}
+                                    onChange={(e) => setSelectedCourseId(e.target.value)}
+                                >
                                     <option value="">-- Platform Wide Session --</option>
-                                    {teacherCourses.map(c => (
+                                    {teacherCourses.map((c) => (
                                         <option key={c.id} value={c.id}>{c.title}</option>
                                     ))}
                                 </select>
@@ -479,17 +875,36 @@ export function ClassroomPage({ userRole }) {
 
                             <div className="premium-input-group">
                                 <label className="input-label">Description</label>
-                                <textarea className="premium-input" placeholder="What will be covered in this session?" rows="3" required value={newClassDescription} onChange={e => setNewClassDescription(e.target.value)}></textarea>
+                                <textarea
+                                    className="premium-input"
+                                    placeholder="What will be covered in this session?"
+                                    rows="3"
+                                    required
+                                    value={newClassDescription}
+                                    onChange={(e) => setNewClassDescription(e.target.value)}
+                                ></textarea>
                             </div>
 
                             <div className="premium-date-time-wrapper">
                                 <div className="premium-input-group" style={{ flex: 1 }}>
                                     <label className="input-label">Date</label>
-                                    <input type="date" className="premium-input" required value={newClassDate} onChange={e => setNewClassDate(e.target.value)} />
+                                    <input
+                                        type="date"
+                                        className="premium-input"
+                                        required
+                                        value={newClassDate}
+                                        onChange={(e) => setNewClassDate(e.target.value)}
+                                    />
                                 </div>
                                 <div className="premium-input-group" style={{ flex: 1 }}>
                                     <label className="input-label">Time</label>
-                                    <input type="time" className="premium-input" required value={newClassTime} onChange={e => setNewClassTime(e.target.value)} />
+                                    <input
+                                        type="time"
+                                        className="premium-input"
+                                        required
+                                        value={newClassTime}
+                                        onChange={(e) => setNewClassTime(e.target.value)}
+                                    />
                                 </div>
                             </div>
 

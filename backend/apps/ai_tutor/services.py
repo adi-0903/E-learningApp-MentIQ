@@ -8,9 +8,11 @@ from PIL import Image
 # Groq free models (fast, reliable, always available)
 GROQ_MODELS = [
     "llama-3.1-8b-instant",
-    "gemma2-9b-it",
     "llama-3.3-70b-versatile",
 ]
+
+# Reuse pooled HTTPS connections to api.groq.com instead of opening a fresh TLS socket per request
+_GROQ_HTTP_CLIENT = httpx.Client(verify=False, timeout=12.0)
 
 
 class QbitService:
@@ -22,7 +24,7 @@ class QbitService:
     def _call_ai(self, messages, max_tokens=2048):
         """
         Calls Groq API with automatic model fallback.
-        Uses httpx to bypass network SSL issues.
+        Reuses pooled httpx client for low-latency responses.
         """
         if not self.api_key or "your_" in self.api_key:
             return "My neural link is currently offline. Please configure a valid GROQ_API_KEY in the backend .env file."
@@ -34,46 +36,42 @@ class QbitService:
 
         last_error = "All models failed."
 
-        try:
-            with httpx.Client(verify=False, timeout=30) as client:
-                for model in self.models:
-                    payload = {
-                        "model": model,
-                        "messages": messages,
-                        "temperature": 0.7,
-                        "max_tokens": max_tokens,
-                    }
+        for model in self.models:
+            payload = {
+                "model": model,
+                "messages": messages,
+                "temperature": 0.7,
+                "max_tokens": max_tokens,
+            }
 
-                    try:
-                        response = client.post(
-                            self.base_url,
-                            headers=headers,
-                            json=payload,
-                        )
+            try:
+                response = _GROQ_HTTP_CLIENT.post(
+                    self.base_url,
+                    headers=headers,
+                    json=payload,
+                )
 
-                        if response.status_code == 200:
-                            data = response.json()
-                            content = data.get('choices', [{}])[0].get('message', {}).get('content', '')
-                            if content:
-                                return content
-                            last_error = f"Model {model} returned empty response."
-                            continue
+                if response.status_code == 200:
+                    data = response.json()
+                    content = data.get('choices', [{}])[0].get('message', {}).get('content', '')
+                    if content:
+                        return content
+                    last_error = f"Model {model} returned empty response."
+                    continue
 
-                        if response.status_code == 429:
-                            last_error = f"Model {model}: Rate limited"
-                            continue
+                if response.status_code == 429:
+                    last_error = f"Model {model}: Rate limited"
+                    continue
 
-                        last_error = f"Model {model}: HTTP {response.status_code}"
-                        continue
+                last_error = f"Model {model}: HTTP {response.status_code}"
+                continue
 
-                    except httpx.TimeoutException:
-                        last_error = f"Model {model} timed out."
-                        continue
-                    except Exception as e:
-                        last_error = str(e)
-                        continue
-        except Exception as e:
-            last_error = str(e)
+            except httpx.TimeoutException:
+                last_error = f"Model {model} timed out."
+                continue
+            except Exception as e:
+                last_error = str(e)
+                continue
 
         return f"QBit is temporarily overloaded. Please try again in a moment. (Debug: {last_error})"
 

@@ -1,17 +1,70 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { Plus } from 'lucide-react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+    BookOpen,
+    Play,
+    CheckCircle2,
+    Clock,
+    Star,
+    ArrowRight,
+    ChevronDown,
+    LayoutGrid,
+    List,
+    MoreVertical,
+    Trophy,
+    Heart,
+    Plus,
+    Edit3,
+} from 'lucide-react';
 import './MyCoursesPage.css';
 import api from '../api';
 import { extractList, extractApiError } from '../utils/helpers';
 
-export function MyCoursesPage({ onSelectCourse, userRole, onBrowseCourses }) {
+const getCourseThumbnail = (course) => {
+    if (course?.cover_image_url || course?.cover_image || course?.thumbnail) {
+        return course.cover_image_url || course.cover_image || course.thumbnail;
+    }
+    const text = `${course?.title || ''} ${course?.category || ''}`.toLowerCase();
+    if (text.includes('machine learning') || text.includes('ai') || text.includes('neural') || text.includes('deep')) {
+        return '/course-thumb-ml.jpg';
+    }
+    if (text.includes('analytics') || text.includes('data') || text.includes('sql') || text.includes('chart')) {
+        return '/course-thumb-analytics.jpg';
+    }
+    if (text.includes('react') || text.includes('next') || text.includes('web') || text.includes('django') || text.includes('js')) {
+        return '/course-thumb-web.jpg';
+    }
+    return '/course-thumb-python.jpg';
+};
+
+const parseHours = (durationStr) => {
+    if (!durationStr) return 0;
+    const match = String(durationStr).match(/(\d+(\.\d+)?)/);
+    return match ? parseFloat(match[1]) : 0;
+};
+
+export function MyCoursesPage({ onSelectCourse, userRole, onBrowseCourses, onOpenRewards }) {
     const isTeacher = userRole === 'teacher';
     const [courses, setCourses] = useState([]);
+    const [wishlistIds, setWishlistIds] = useState(() => {
+        try {
+            const raw = localStorage.getItem('mentiq_wishlist');
+            return raw ? JSON.parse(raw) : [];
+        } catch {
+            return [];
+        }
+    });
+    const [catalogCourses, setCatalogCourses] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
     const [errorMsg, setErrorMsg] = useState('');
     const [modalError, setModalError] = useState('');
 
-    // Create Course Modal State
+    // Filter, Sort & View Controls
+    const [activeTab, setActiveTab] = useState('all');
+    const [sortBy, setSortBy] = useState('recent');
+    const [viewMode, setViewMode] = useState('grid');
+    const [openMenuId, setOpenMenuId] = useState(null);
+
+    // Create/Edit Course Modal State (Teachers)
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
     const [isEditModalOpen, setIsEditModalOpen] = useState(false);
     const [isCreating, setIsCreating] = useState(false);
@@ -25,7 +78,7 @@ export function MyCoursesPage({ onSelectCourse, userRole, onBrowseCourses }) {
         is_free: true,
         duration: '10 hours',
         is_published: true,
-        grade_level: ''
+        grade_level: '',
     });
 
     const fetchCourses = useCallback(async () => {
@@ -35,8 +88,17 @@ export function MyCoursesPage({ onSelectCourse, userRole, onBrowseCourses }) {
             const endpoint = isTeacher ? 'teachers/courses/' : 'students/courses/';
             const res = await api.get(endpoint);
             setCourses(extractList(res));
+
+            if (!isTeacher) {
+                try {
+                    const catRes = await api.get('courses/');
+                    setCatalogCourses(extractList(catRes));
+                } catch {
+                    setCatalogCourses([]);
+                }
+            }
         } catch (err) {
-            console.error("Error fetching courses:", err);
+            console.error('Error fetching courses:', err);
             setErrorMsg(extractApiError(err, 'Failed to load courses.'));
         } finally {
             setIsLoading(false);
@@ -59,7 +121,7 @@ export function MyCoursesPage({ onSelectCourse, userRole, onBrowseCourses }) {
                 fetchCourses();
             }
         } catch (err) {
-            console.error("Error creating course:", err);
+            console.error('Error creating course:', err);
             setModalError(extractApiError(err, 'Failed to create course. Please try again.'));
         } finally {
             setIsCreating(false);
@@ -78,7 +140,7 @@ export function MyCoursesPage({ onSelectCourse, userRole, onBrowseCourses }) {
                 fetchCourses();
             }
         } catch (err) {
-            console.error("Error updating course:", err);
+            console.error('Error updating course:', err);
             setModalError(extractApiError(err, 'Failed to update course.'));
         } finally {
             setIsCreating(false);
@@ -95,7 +157,7 @@ export function MyCoursesPage({ onSelectCourse, userRole, onBrowseCourses }) {
             is_free: true,
             duration: '10 hours',
             is_published: true,
-            grade_level: ''
+            grade_level: '',
         });
         setSelectedCourseId(null);
         setModalError('');
@@ -111,133 +173,465 @@ export function MyCoursesPage({ onSelectCourse, userRole, onBrowseCourses }) {
             is_free: course.is_free,
             duration: course.duration,
             is_published: course.is_published,
-            grade_level: course.grade_level || ''
+            grade_level: course.grade_level || '',
         });
         setSelectedCourseId(course.id);
         setIsEditModalOpen(true);
     };
 
+    const handleEnrollFromWishlist = async (courseId) => {
+        try {
+            await api.post(`courses/${courseId}/enroll/`);
+            const nextWishlist = wishlistIds.filter((id) => id !== courseId);
+            setWishlistIds(nextWishlist);
+            localStorage.setItem('mentiq_wishlist', JSON.stringify(nextWishlist));
+            fetchCourses();
+        } catch {
+            onBrowseCourses?.();
+        }
+    };
+
+    const normalizedCourses = useMemo(
+        () =>
+            courses.map((c) => {
+                const progress = Math.min(100, Math.max(0, Math.round(Number(c.progress_percentage ?? 0))));
+                return {
+                    ...c,
+                    progressValue: progress,
+                    isCompleted: progress >= 100,
+                    isWishlist: false,
+                    lessonsCount: c.total_lessons ?? c.lessons_count ?? 12,
+                    durationLabel: c.duration || '8h 20m',
+                };
+            }),
+        [courses]
+    );
+
+    const wishlistCourses = useMemo(() => {
+        const enrolledSet = new Set(normalizedCourses.map((c) => c.id));
+        return catalogCourses
+            .filter((c) => wishlistIds.includes(c.id) && !enrolledSet.has(c.id))
+            .map((c) => ({
+                ...c,
+                progressValue: 0,
+                isCompleted: false,
+                isWishlist: true,
+                lessonsCount: c.total_lessons ?? c.lessons_count ?? 24,
+                durationLabel: c.duration || '5h 40m',
+            }));
+    }, [catalogCourses, wishlistIds, normalizedCourses]);
+
+    const inProgressCount = normalizedCourses.filter((c) => !c.isCompleted).length;
+    const completedCount = normalizedCourses.filter((c) => c.isCompleted).length;
+    const totalHours = Math.round(normalizedCourses.reduce((sum, c) => sum + parseHours(c.duration), 0));
+    const avgRating = normalizedCourses.length
+        ? (
+            normalizedCourses.reduce((sum, c) => sum + Number(c.rating ?? 4.8), 0) /
+            normalizedCourses.length
+        ).toFixed(1)
+        : '4.8';
+
+    const visibleCourses = useMemo(() => {
+        let list;
+        if (activeTab === 'in_progress') {
+            list = normalizedCourses.filter((c) => !c.isCompleted);
+        } else if (activeTab === 'completed') {
+            list = normalizedCourses.filter((c) => c.isCompleted);
+        } else if (activeTab === 'wishlist') {
+            list = wishlistCourses;
+        } else {
+            list = [...normalizedCourses, ...wishlistCourses];
+        }
+
+        const sorted = [...list];
+        if (sortBy === 'progress') {
+            sorted.sort((a, b) => b.progressValue - a.progressValue);
+        } else if (sortBy === 'title') {
+            sorted.sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+        }
+        return sorted;
+    }, [activeTab, sortBy, normalizedCourses, wishlistCourses]);
+
     return (
-        <div className="courses-dashboard slide-up">
-            <div className="courses-header">
-                <div>
-                    <h1 className="courses-title">{isTeacher ? "My Assigned Courses" : "My Enrolled Courses"}</h1>
-                    <p className="courses-subtitle">{isTeacher ? "Manage your curriculum and track student progress across your active courses." : "Manage and continue your learning journey to perfection."}</p>
+        <div className="mc-page slide-up">
+            {/* Header Row */}
+            <div className="mc-header-row">
+                <div className="mc-header-left">
+                    <div className="mc-header-icon">
+                        <BookOpen size={24} />
+                    </div>
+                    <div>
+                        <h1 className="mc-title">{isTeacher ? 'My Assigned Courses' : 'My Courses'}</h1>
+                        <p className="mc-subtitle">
+                            {isTeacher
+                                ? 'Manage your curriculum and track student progress across your active courses.'
+                                : 'Continue learning, track your progress and achieve your goals.'}
+                        </p>
+                    </div>
                 </div>
+
                 {isTeacher ? (
-                    <button className="premium-add-course-btn" onClick={() => setIsCreateModalOpen(true)}>
-                        <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 4v16m8-8H4"></path></svg>
-                        <span>NEW COURSE</span>
+                    <button type="button" className="mc-browse-btn" onClick={() => setIsCreateModalOpen(true)}>
+                        <Plus size={16} />
+                        <span>New Course</span>
                     </button>
                 ) : (
-                    <button className="premium-add-course-btn" onClick={onBrowseCourses}>
-                        <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 4v16m8-8H4"></path></svg>
-                        <span>ENROLL COURSE</span>
+                    <button type="button" className="mc-browse-btn" onClick={onBrowseCourses}>
+                        <span>Browse More Courses</span>
+                        <ArrowRight size={16} />
                     </button>
                 )}
             </div>
 
             {errorMsg && (
-                <div style={{ marginBottom: '1rem', padding: '0.85rem 1.2rem', borderRadius: '12px', background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.35)', color: '#fca5a5' }}>
-                    {errorMsg}
-                </div>
+                <div className="mc-error-banner">{errorMsg}</div>
             )}
 
+            {/* KPI + Keep Going Promo Row */}
+            <div className="mc-stats-row">
+                <div className="mc-stat-card">
+                    <div className="mc-stat-icon purple">
+                        <Play size={18} fill="currentColor" />
+                    </div>
+                    <div>
+                        <div className="mc-stat-val">{normalizedCourses.length}</div>
+                        <div className="mc-stat-label">Enrolled Courses</div>
+                    </div>
+                </div>
+
+                <div className="mc-stat-card">
+                    <div className="mc-stat-icon green">
+                        <CheckCircle2 size={19} />
+                    </div>
+                    <div>
+                        <div className="mc-stat-val">{completedCount}</div>
+                        <div className="mc-stat-label">Completed</div>
+                    </div>
+                </div>
+
+                <div className="mc-stat-card">
+                    <div className="mc-stat-icon blue">
+                        <Clock size={18} />
+                    </div>
+                    <div>
+                        <div className="mc-stat-val">{totalHours}h</div>
+                        <div className="mc-stat-label">Learning Time</div>
+                    </div>
+                </div>
+
+                <div className="mc-stat-card">
+                    <div className="mc-stat-icon gold">
+                        <Star size={18} fill="currentColor" />
+                    </div>
+                    <div>
+                        <div className="mc-stat-val">{avgRating}</div>
+                        <div className="mc-stat-label">Avg Rating</div>
+                    </div>
+                </div>
+
+                <div
+                    className="mc-keep-going-card"
+                    style={{ backgroundImage: 'url("/courses-keep-going.jpg")' }}
+                >
+                    <div className="mc-keep-going-overlay" />
+                    <div className="mc-keep-going-content">
+                        <h3>Keep Going!</h3>
+                        <p>You&apos;re doing great. Complete more courses to earn rewards.</p>
+                        <button
+                            type="button"
+                            className="mc-rewards-btn"
+                            onClick={() => (onOpenRewards ? onOpenRewards() : onBrowseCourses?.())}
+                        >
+                            <span>View Rewards</span>
+                            <ArrowRight size={13} />
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            {/* Tabs + Sort & View Controls */}
+            <div className="mc-controls-bar">
+                <div className="mc-tabs">
+                    <button
+                        type="button"
+                        className={`mc-tab ${activeTab === 'all' ? 'active' : ''}`}
+                        onClick={() => setActiveTab('all')}
+                    >
+                        <span>All Courses</span>
+                        <span className="mc-tab-count">{normalizedCourses.length + wishlistCourses.length}</span>
+                    </button>
+                    <button
+                        type="button"
+                        className={`mc-tab ${activeTab === 'in_progress' ? 'active' : ''}`}
+                        onClick={() => setActiveTab('in_progress')}
+                    >
+                        <span>In Progress</span>
+                        <span className="mc-tab-count">{inProgressCount}</span>
+                    </button>
+                    <button
+                        type="button"
+                        className={`mc-tab ${activeTab === 'completed' ? 'active' : ''}`}
+                        onClick={() => setActiveTab('completed')}
+                    >
+                        <span>Completed</span>
+                        <span className="mc-tab-count">{completedCount}</span>
+                    </button>
+                    {!isTeacher && (
+                        <button
+                            type="button"
+                            className={`mc-tab ${activeTab === 'wishlist' ? 'active' : ''}`}
+                            onClick={() => setActiveTab('wishlist')}
+                        >
+                            <span>Wishlist</span>
+                            <span className="mc-tab-count">{wishlistCourses.length}</span>
+                        </button>
+                    )}
+                </div>
+
+                <div className="mc-right-controls">
+                    <div className="mc-sort-wrap">
+                        <span className="mc-sort-label">Sort by:</span>
+                        <div className="mc-select-shell">
+                            <select
+                                value={sortBy}
+                                onChange={(e) => setSortBy(e.target.value)}
+                                aria-label="Sort courses"
+                            >
+                                <option value="recent">Most Recent</option>
+                                <option value="progress">Highest Progress</option>
+                                <option value="title">Title (A–Z)</option>
+                            </select>
+                            <ChevronDown size={14} className="mc-select-caret" />
+                        </div>
+                    </div>
+
+                    <div className="mc-view-toggle">
+                        <button
+                            type="button"
+                            className={`mc-view-btn ${viewMode === 'grid' ? 'active' : ''}`}
+                            onClick={() => setViewMode('grid')}
+                            aria-label="Grid view"
+                        >
+                            <LayoutGrid size={15} />
+                        </button>
+                        <button
+                            type="button"
+                            className={`mc-view-btn ${viewMode === 'list' ? 'active' : ''}`}
+                            onClick={() => setViewMode('list')}
+                            aria-label="List view"
+                        >
+                            <List size={15} />
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            {/* Courses Grid / List */}
             {isLoading ? (
                 <div className="course-loading">
                     <div className="loader-ring"></div>
-                    <p style={{ color: '#94a3b8' }}>Synthesizing your knowledge base...</p>
-                </div>
-            ) : courses.length === 0 ? (
-                <div className="empty-state-modern fade-in">
-                    <div className="empty-state-glow"></div>
-                    <div className="empty-icon-circle">
-                        <svg width="40" height="40" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"></path>
-                        </svg>
-                    </div>
-                    <h3>{isTeacher ? "No Assigned Courses" : "Your Mission Awaits"}</h3>
-                    <p>
-                        {isTeacher 
-                          ? "It looks like you haven't been assigned to any courses yet. Start by creating a new curriculum to lead your students." 
-                          : "You haven't initiated any training modules yet. Enrolling in a course will unlock new skills and level up your profile."}
-                    </p>
-                    <div className="empty-state-actions">
-                        {isTeacher ? (
-                            <button className="premium-enroll-btn" onClick={() => setIsCreateModalOpen(true)}>
-                                <Plus size={20} />
-                                <span>CREATE FIRST COURSE</span>
-                            </button>
-                        ) : (
-                            <button className="premium-enroll-btn" onClick={onBrowseCourses}>
-                                <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
-                                <span>BROWSE MISSION CATALOG</span>
-                            </button>
-                        )}
-                    </div>
+                    <p style={{ color: '#94a3b8' }}>Loading your courses...</p>
                 </div>
             ) : (
-                <div className="enrolled-grid">
-                    {courses.map(course => (
-                        <div key={course.id} className="enrolled-card" onClick={() => onSelectCourse(course.id)}>
-                            <div className="enrolled-banner">
-                                <img
-                                    src={course.cover_image_url || course.cover_image || course.thumbnail || `https://picsum.photos/seed/${course.id || 'default'}/600/400`}
-                                    alt={course.title}
-                                />
-                                <div className="enrolled-overlay"></div>
-                                <div className="enrolled-badge">
-                                    {course.grade_level ? `Grade ${course.grade_level}` : 'All Grades'}
-                                </div>
+                <div className={`mc-grid ${viewMode === 'list' ? 'list-mode' : ''}`}>
+                    {visibleCourses.map((course) => (
+                        <div
+                            key={`${course.isWishlist ? 'wl-' : ''}${course.id}`}
+                            className="mc-course-card"
+                            onClick={() => !course.isWishlist && onSelectCourse(course.id)}
+                        >
+                            <div className="mc-thumb-wrap">
+                                <img src={getCourseThumbnail(course)} alt={course.title} />
+                                <div className="mc-thumb-scrim" />
+
+                                <span
+                                    className={`mc-status-pill ${
+                                        course.isWishlist
+                                            ? 'wishlist'
+                                            : course.isCompleted
+                                                ? 'completed'
+                                                : 'in-progress'
+                                    }`}
+                                >
+                                    {course.isCompleted && <CheckCircle2 size={12} />}
+                                    {course.isWishlist && <Heart size={12} fill="currentColor" />}
+                                    <span>
+                                        {course.isWishlist
+                                            ? 'Wishlist'
+                                            : course.isCompleted
+                                                ? 'Completed'
+                                                : 'In Progress'}
+                                    </span>
+                                </span>
+
+                                <button
+                                    type="button"
+                                    className="mc-more-btn"
+                                    aria-label="Course options"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        setOpenMenuId(openMenuId === course.id ? null : course.id);
+                                    }}
+                                >
+                                    <MoreVertical size={15} />
+                                </button>
+
+                                {openMenuId === course.id && (
+                                    <div className="mc-card-menu" onClick={(e) => e.stopPropagation()}>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setOpenMenuId(null);
+                                                onSelectCourse(course.id);
+                                            }}
+                                        >
+                                            {isTeacher ? 'Manage Curriculum' : 'Open Course'}
+                                        </button>
+                                        {isTeacher && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setOpenMenuId(null);
+                                                    openEditModal(course);
+                                                }}
+                                            >
+                                                Edit Course
+                                            </button>
+                                        )}
+                                    </div>
+                                )}
                             </div>
 
-                            <div className="enrolled-content">
-                                <h3 className="enrolled-title">{course.title}</h3>
+                            <div className="mc-card-body">
+                                <h3 className="mc-card-title">{course.title}</h3>
+                                <p className="mc-card-desc">
+                                    {course.description || course.teacher_name || 'Guided interactive curriculum'}
+                                </p>
 
-                                <div className="enrolled-instructor">
-                                    <div className="instructor-dot">
-                                        {(course.teacher_name || 'T')[0].toUpperCase()}
+                                {!course.isWishlist ? (
+                                    <div className="mc-progress-row">
+                                        <div className="mc-progress-track">
+                                            <div
+                                                className={`mc-progress-fill ${course.isCompleted ? 'done' : ''}`}
+                                                style={{ width: `${course.progressValue}%` }}
+                                            />
+                                        </div>
+                                        <span className="mc-progress-pct">{course.progressValue}%</span>
                                     </div>
-                                    <span>{course.teacher_name || 'Expert Instructor'}</span>
-                                </div>
+                                ) : (
+                                    <div className="mc-progress-spacer" />
+                                )}
 
-                                <div className="enrolled-progress-area">
-                                    <div className="progress-header">
-                                        <span>Course Progress</span>
-                                        <span>{course.progress_percentage !== undefined ? `${Math.round(course.progress_percentage)}%` : (course.progress || '0%')}</span>
+                                <div className="mc-card-footer">
+                                    <div className="mc-meta">
+                                        <BookOpen size={13} />
+                                        <span>
+                                            {course.lessonsCount} Lessons • {course.durationLabel}
+                                        </span>
                                     </div>
-                                    <div className="progress-track">
-                                        <div className="progress-fill" style={{ width: course.progress_percentage !== undefined ? `${Math.min(100, Math.round(course.progress_percentage))}%` : (course.progress || '0%') }}></div>
-                                    </div>
-                                </div>
 
-                                <div className="enrolled-action">
-                                    <button
-                                        className="btn-resume"
-                                        onClick={(e) => { e.stopPropagation(); onSelectCourse(course.id); }}
-                                    >
-                                        <span>{isTeacher ? "CURRICULUM" : "RESUME"}</span>
-                                        <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
-                                    </button>
-                                    {isTeacher && (
-                                        <button 
-                                            className="btn-resume" 
-                                            style={{ 
-                                                flex: '0 0 auto',
-                                                padding: '12px',
-                                                color: '#ec4899',
-                                                borderColor: 'rgba(236, 72, 153, 0.3)',
-                                                background: 'rgba(236, 72, 153, 0.1)'
+                                    {isTeacher ? (
+                                        <div className="mc-teacher-actions">
+                                            <button
+                                                type="button"
+                                                className="mc-edit-mini"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    openEditModal(course);
+                                                }}
+                                                title="Edit course"
+                                            >
+                                                <Edit3 size={14} />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="mc-play-circle"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    onSelectCourse(course.id);
+                                                }}
+                                                title="Open curriculum"
+                                            >
+                                                <Play size={13} fill="currentColor" />
+                                            </button>
+                                        </div>
+                                    ) : course.isWishlist ? (
+                                        <button
+                                            type="button"
+                                            className="mc-add-course-btn"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleEnrollFromWishlist(course.id);
                                             }}
-                                            onClick={(e) => { e.stopPropagation(); openEditModal(course); }}
                                         >
-                                            <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7M18.5 2.5a2.121 2.121 0 113 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+                                            Add to My Courses
+                                        </button>
+                                    ) : course.isCompleted ? (
+                                        <button
+                                            type="button"
+                                            className="mc-cert-btn"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                if (onOpenRewards) onOpenRewards();
+                                                else onSelectCourse(course.id);
+                                            }}
+                                        >
+                                            <Trophy size={13} />
+                                            <span>View Certificate</span>
+                                        </button>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            className="mc-play-circle"
+                                            aria-label={`Continue ${course.title}`}
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                onSelectCourse(course.id);
+                                            }}
+                                        >
+                                            <Play size={13} fill="currentColor" />
                                         </button>
                                     )}
                                 </div>
                             </div>
                         </div>
                     ))}
+
+                    {/* Empty state helper when no courses match */}
+                    {visibleCourses.length === 0 && (
+                        <div className="mc-empty-inline">
+                            <h3>
+                                {isTeacher
+                                    ? 'No assigned courses yet'
+                                    : activeTab === 'all'
+                                        ? 'No enrolled courses yet'
+                                        : 'No courses in this filter'}
+                            </h3>
+                            <p>
+                                {isTeacher
+                                    ? 'Create your first course to start building your curriculum.'
+                                    : 'Explore the course catalog to enroll in courses and track your lessons here.'}
+                            </p>
+                        </div>
+                    )}
+
+                    {/* Explore More Courses Card (matches reference bottom-right slot) */}
+                    {!isTeacher && (
+                        <div
+                            className="mc-explore-card"
+                            style={{ backgroundImage: 'url("/courses-explore-more.jpg")' }}
+                        >
+                            <div className="mc-explore-overlay" />
+                            <div className="mc-explore-content">
+                                <h3>Explore More Courses</h3>
+                                <p>Discover new skills and boost your career.</p>
+                                <button type="button" className="mc-explore-btn" onClick={onBrowseCourses}>
+                                    <span>Browse Catalog</span>
+                                    <ArrowRight size={14} />
+                                </button>
+                            </div>
+                        </div>
+                    )}
                 </div>
             )}
 
@@ -246,15 +640,22 @@ export function MyCoursesPage({ onSelectCourse, userRole, onBrowseCourses }) {
                 <div className="modal-overlay fade-in">
                     <div className="modal-content-premium course-creation-modal">
                         <div className="modal-header">
-                            <h2 className="modal-title">{isEditModalOpen ? "Edit Course" : "Create New Course"}</h2>
-                            <button className="modal-close" onClick={() => { setIsCreateModalOpen(false); setIsEditModalOpen(false); resetForm(); }}>&times;</button>
+                            <h2 className="modal-title">{isEditModalOpen ? 'Edit Course' : 'Create New Course'}</h2>
+                            <button
+                                className="modal-close"
+                                onClick={() => {
+                                    setIsCreateModalOpen(false);
+                                    setIsEditModalOpen(false);
+                                    resetForm();
+                                }}
+                            >
+                                &times;
+                            </button>
                         </div>
 
                         <form onSubmit={isEditModalOpen ? handleUpdateCourse : handleCreateCourse} className="modal-form">
                             {modalError && (
-                                <div style={{ marginBottom: '1rem', padding: '0.75rem', borderRadius: '10px', background: 'rgba(239, 68, 68, 0.12)', color: '#fca5a5', fontSize: '0.85rem' }}>
-                                    {modalError}
-                                </div>
+                                <div className="mc-modal-error">{modalError}</div>
                             )}
                             <div className="premium-input-group">
                                 <label className="input-label">Course Title</label>
@@ -264,7 +665,7 @@ export function MyCoursesPage({ onSelectCourse, userRole, onBrowseCourses }) {
                                     placeholder="e.g. Master React & Next.js"
                                     required
                                     value={formData.title}
-                                    onChange={e => setFormData({ ...formData, title: e.target.value })}
+                                    onChange={(e) => setFormData({ ...formData, title: e.target.value })}
                                 />
                             </div>
 
@@ -274,7 +675,7 @@ export function MyCoursesPage({ onSelectCourse, userRole, onBrowseCourses }) {
                                     <select
                                         className="premium-input"
                                         value={formData.category}
-                                        onChange={e => setFormData({ ...formData, category: e.target.value })}
+                                        onChange={(e) => setFormData({ ...formData, category: e.target.value })}
                                     >
                                         <option value="technology">Technology</option>
                                         <option value="computer_science">Computer Science</option>
@@ -290,7 +691,7 @@ export function MyCoursesPage({ onSelectCourse, userRole, onBrowseCourses }) {
                                     <select
                                         className="premium-input"
                                         value={formData.level}
-                                        onChange={e => setFormData({ ...formData, level: e.target.value })}
+                                        onChange={(e) => setFormData({ ...formData, level: e.target.value })}
                                     >
                                         <option value="beginner">Beginner</option>
                                         <option value="intermediate">Intermediate</option>
@@ -308,7 +709,7 @@ export function MyCoursesPage({ onSelectCourse, userRole, onBrowseCourses }) {
                                     rows="4"
                                     required
                                     value={formData.description}
-                                    onChange={e => setFormData({ ...formData, description: e.target.value })}
+                                    onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                                 ></textarea>
                             </div>
 
@@ -318,27 +719,37 @@ export function MyCoursesPage({ onSelectCourse, userRole, onBrowseCourses }) {
                                     <input
                                         type="text"
                                         className="premium-input"
-                                        placeholder="e.g. 15 hours"
+                                        placeholder="e.g. 12 hours"
                                         value={formData.duration}
-                                        onChange={e => setFormData({ ...formData, duration: e.target.value })}
+                                        onChange={(e) => setFormData({ ...formData, duration: e.target.value })}
                                     />
                                 </div>
                                 <div className="premium-input-group">
-                                    <label className="input-label">Target Grade / Class</label>
+                                    <label className="input-label">Target Grade Level (Optional)</label>
                                     <input
                                         type="text"
                                         className="premium-input"
-                                        placeholder="e.g. 10th Class"
+                                        placeholder="e.g. Grade 10, College"
                                         value={formData.grade_level}
-                                        onChange={e => setFormData({ ...formData, grade_level: e.target.value })}
+                                        onChange={(e) => setFormData({ ...formData, grade_level: e.target.value })}
                                     />
                                 </div>
                             </div>
 
                             <div className="modal-actions">
-                                <button type="button" className="premium-cancel-btn" onClick={() => { setIsCreateModalOpen(false); setIsEditModalOpen(false); resetForm(); }}>CANCEL</button>
-                                <button type="submit" className="premium-submit-btn" disabled={isCreating}>
-                                    {isCreating ? "SAVING..." : (isEditModalOpen ? "UPDATE COURSE" : "PUBLISH COURSE")}
+                                <button
+                                    type="button"
+                                    className="btn-cancel"
+                                    onClick={() => {
+                                        setIsCreateModalOpen(false);
+                                        setIsEditModalOpen(false);
+                                        resetForm();
+                                    }}
+                                >
+                                    Cancel
+                                </button>
+                                <button type="submit" className="btn-submit" disabled={isCreating}>
+                                    {isCreating ? 'Saving...' : isEditModalOpen ? 'Update Course' : 'Create Course'}
                                 </button>
                             </div>
                         </form>

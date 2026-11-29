@@ -1,14 +1,34 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import './DoubtsPage.css';
-import { Calendar, MessageSquare, Video, Clock, CheckCircle2, Loader2 } from 'lucide-react';
+import {
+    Calendar,
+    MessageSquare,
+    Video,
+    Clock,
+    CheckCircle2,
+    Loader2,
+    Sparkles,
+    ChevronRight,
+    Users,
+    Trash2,
+    X,
+} from 'lucide-react';
 import api from '../api.js';
 import { extractApiError, extractList } from '../utils/helpers';
+
+const QUICK_PROMPTS = [
+    'Explain Machine Learning in simple terms',
+    'Give me practice questions on Python',
+    'Summarize this concept',
+    'Help me with my assignment',
+];
 
 export function DoubtsPage({ userRole, userData }) {
     const isTeacher = userRole === 'teacher';
     const aiChatStorageKey = userData?.id ? `mentiq_ai_chat_${userData.id}` : 'mentiq_ai_chat';
     const [selectedMentor, setSelectedMentor] = useState(null);
     const [bookingMode, setBookingMode] = useState(false);
+    const [showMentorsModal, setShowMentorsModal] = useState(false);
     const [date, setDate] = useState('');
     const [time, setTime] = useState('');
     const [topic, setTopic] = useState('');
@@ -16,7 +36,7 @@ export function DoubtsPage({ userRole, userData }) {
     const [bookings, setBookings] = useState([]);
     const [loading, setLoading] = useState(true);
     const [statusBanner, setStatusBanner] = useState({ type: '', text: '' });
-    
+
     // Chat State
     const [chatMode, setChatMode] = useState(false);
     const [chatHistory, setChatHistory] = useState([]);
@@ -28,10 +48,15 @@ export function DoubtsPage({ userRole, userData }) {
             return [];
         }
     });
+    const [aiInput, setAiInput] = useState('');
     const [newMessage, setNewMessage] = useState('');
     const [sending, setSending] = useState(false);
+    const [aiSending, setAiSending] = useState(false);
     const [chatError, setChatError] = useState('');
-    const chatHistoryRef = React.useRef(null);
+    const [aiError, setAiError] = useState('');
+    const chatHistoryRef = useRef(null);
+    const aiThreadRef = useRef(null);
+    const msgSeqRef = useRef(0);
 
     useEffect(() => {
         try {
@@ -41,14 +66,18 @@ export function DoubtsPage({ userRole, userData }) {
         }
     }, [aiChatHistory, aiChatStorageKey]);
 
-    // Auto-scroll chat
     useEffect(() => {
         if (chatHistoryRef.current) {
             chatHistoryRef.current.scrollTop = chatHistoryRef.current.scrollHeight;
         }
     }, [chatHistory, chatMode]);
 
-    // Generate upcoming 7 days for the premium date selector
+    useEffect(() => {
+        if (aiThreadRef.current) {
+            aiThreadRef.current.scrollTop = aiThreadRef.current.scrollHeight;
+        }
+    }, [aiChatHistory, aiSending]);
+
     const getUpcomingDays = () => {
         const days = [];
         const today = new Date();
@@ -59,17 +88,16 @@ export function DoubtsPage({ userRole, userData }) {
                 fullDate: nextDay.toISOString().split('T')[0],
                 dayName: nextDay.toLocaleDateString('en-US', { weekday: 'short' }),
                 dayNumber: nextDay.getDate(),
-                isToday: i === 0
+                isToday: i === 0,
             });
         }
         return days;
     };
 
     const timeSlots = [
-        "09:00 AM", "10:00 AM", "11:30 AM",
-        "02:00 PM", "03:30 PM", "05:00 PM", "07:00 PM"
+        '09:00 AM', '10:00 AM', '11:30 AM',
+        '02:00 PM', '03:30 PM', '05:00 PM', '07:00 PM',
     ];
-
     const upcomingDays = getUpcomingDays();
 
     useEffect(() => {
@@ -82,7 +110,7 @@ export function DoubtsPage({ userRole, userData }) {
                 } else {
                     const response = await api.get('students/my-teachers/');
                     const teacherRows = extractList(response);
-                    const mappedTeachers = teacherRows.map(t => ({
+                    const mappedTeachers = teacherRows.map((t) => ({
                         id: t.id,
                         name: t.name,
                         role: t.role === 'teacher' ? 'Course Instructor' : t.role,
@@ -94,12 +122,12 @@ export function DoubtsPage({ userRole, userData }) {
                         rating: t.rating,
                         reviews: t.reviews,
                         phone_number: t.phone_number,
-                        subject: t.subject
+                        subject: t.subject,
                     }));
                     setMentors(mappedTeachers);
                 }
             } catch (error) {
-                console.error("Error fetching data:", error);
+                console.error('Error fetching data:', error);
             } finally {
                 setLoading(false);
             }
@@ -108,8 +136,44 @@ export function DoubtsPage({ userRole, userData }) {
         fetchData();
     }, [isTeacher]);
 
+    const askAiTutor = async (promptText) => {
+        const trimmed = (promptText ?? aiInput).trim();
+        if (!trimmed || aiSending) return;
+
+        setAiSending(true);
+        setAiError('');
+        msgSeqRef.current += 1;
+        const userMsg = {
+            id: `user-${msgSeqRef.current}`,
+            sender: 'me',
+            message: trimmed,
+            created_at: new Date().toISOString(),
+        };
+        setAiChatHistory((prev) => [...prev, userMsg]);
+        if (!promptText) setAiInput('');
+
+        try {
+            const res = await api.post('ai/ask/', { query: trimmed, scope: 'global' });
+            const answer = res.data?.answer || 'I could not generate a response right now.';
+            msgSeqRef.current += 1;
+            const aiMsg = {
+                id: `ai-${msgSeqRef.current}`,
+                sender: 'ai',
+                message: answer,
+                created_at: new Date().toISOString(),
+            };
+            setAiChatHistory((prev) => [...prev, aiMsg]);
+        } catch (error) {
+            console.error('Error asking AI mentor:', error);
+            setAiError(extractApiError(error, 'Failed to reach AI Tutor. Please try again.'));
+        } finally {
+            setAiSending(false);
+        }
+    };
+
     const handleBookSession = (mentor) => {
         setSelectedMentor(mentor);
+        setShowMentorsModal(false);
         setBookingMode(true);
     };
 
@@ -118,9 +182,9 @@ export function DoubtsPage({ userRole, userData }) {
         try {
             const response = await api.post('students/book-session/', {
                 teacher: selectedMentor.id,
-                date: date,
-                time: time,
-                topic: topic
+                date,
+                time,
+                topic,
             });
             if (response.data && response.data.success) {
                 setStatusBanner({ type: 'success', text: `Session booked with ${selectedMentor.name} for ${date} at ${time}.` });
@@ -142,7 +206,7 @@ export function DoubtsPage({ userRole, userData }) {
         setStatusBanner({ type: '', text: '' });
         try {
             await api.patch(`teachers/bookings/${bookingId}/`, { status: 'confirmed' });
-            setBookings(prev => prev.map(b => b.id === bookingId ? { ...b, status: 'confirmed' } : b));
+            setBookings((prev) => prev.map((b) => (b.id === bookingId ? { ...b, status: 'confirmed' } : b)));
             setStatusBanner({ type: 'success', text: 'Session confirmed. Student has been notified.' });
         } catch (err) {
             setStatusBanner({ type: 'error', text: extractApiError(err, 'Unable to confirm session right now.') });
@@ -151,28 +215,15 @@ export function DoubtsPage({ userRole, userData }) {
 
     const handleOpenChat = async (mentor) => {
         setSelectedMentor(mentor);
+        setShowMentorsModal(false);
         setChatError('');
         setChatMode(true);
-
-        if (mentor.isAI) {
-            setChatHistory(
-                aiChatHistory.length > 0
-                    ? aiChatHistory
-                    : [{
-                        id: 'ai-welcome',
-                        sender: mentor.id,
-                        message: "Hi! I'm MentiQ AI Mentor. Ask me anything about your courses, concepts, or code!",
-                        created_at: new Date().toISOString(),
-                    }]
-            );
-            return;
-        }
 
         try {
             const response = await api.get(`students/messages/history/${mentor.id}/`);
             setChatHistory(extractList(response));
         } catch (error) {
-            console.error("Error fetching chat history:", error);
+            console.error('Error fetching chat history:', error);
             setChatHistory([]);
             setChatError(extractApiError(error, 'Failed to load chat history.'));
         }
@@ -185,94 +236,58 @@ export function DoubtsPage({ userRole, userData }) {
 
         setSending(true);
         setChatError('');
-
-        if (selectedMentor.isAI) {
-            const userMsg = {
-                id: `user-${Date.now()}`,
-                sender: 'me',
-                message: trimmed,
-                created_at: new Date().toISOString(),
-            };
-            const baseHistory = [...chatHistory, userMsg];
-            setChatHistory(baseHistory);
-            setAiChatHistory(baseHistory);
-            setNewMessage('');
-
-            try {
-                const res = await api.post('ai/ask/', { query: trimmed, scope: 'global' });
-                const answer = res.data?.answer || 'I could not generate a response right now.';
-                const aiMsg = {
-                    id: `ai-${Date.now()}`,
-                    sender: selectedMentor.id,
-                    message: answer,
-                    created_at: new Date().toISOString(),
-                };
-                setChatHistory(prev => {
-                    const updated = [...prev, aiMsg];
-                    setAiChatHistory(updated);
-                    return updated;
-                });
-            } catch (error) {
-                console.error("Error asking AI mentor:", error);
-                setChatError(extractApiError(error, 'Failed to reach AI Mentor. Please try again.'));
-            } finally {
-                setSending(false);
-            }
-            return;
-        }
-
         try {
             const response = await api.post('students/messages/send/', {
                 receiver: selectedMentor.id,
-                message: trimmed
+                message: trimmed,
             });
             if (response.data && response.data.success) {
-                setChatHistory(prev => [...prev, response.data.data]);
+                setChatHistory((prev) => [...prev, response.data.data]);
                 setNewMessage('');
             }
         } catch (error) {
-            console.error("Error sending message:", error);
+            console.error('Error sending message:', error);
             setChatError(extractApiError(error, 'Failed to send message. Please try again.'));
         } finally {
             setSending(false);
         }
     };
 
+    const humanMentors = mentors.filter((m) => !m.isAI);
 
-    return (
-        <div className="doubts-page-wrapper slide-up">
-            <div className="page-header">
-                <div className="header-info">
-                    <h1 className="premium-title">{isTeacher ? "Student Doubt Requests" : "Doubts & Support"}</h1>
-                    <p className="premium-subtitle">
-                        {isTeacher
-                            ? "Review and manage your upcoming 1:1 sessions with students who need guidance."
-                            : "Connect with our expert mentors or get instant help from our 24/7 AI Assistant."}
-                    </p>
-                </div>
-            </div>
-
-            {statusBanner.text && (
-                <div style={{ marginBottom: '1.25rem', padding: '0.85rem 1.2rem', borderRadius: '12px', background: statusBanner.type === 'error' ? 'rgba(239, 68, 68, 0.12)' : 'rgba(16, 185, 129, 0.12)', color: statusBanner.type === 'error' ? '#fca5a5' : '#6ee7b7', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span>{statusBanner.text}</span>
-                    <button onClick={() => setStatusBanner({ type: '', text: '' })} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}>✕</button>
-                </div>
-            )}
-
-            <div className="mentors-grid">
-                {loading ? (
-                    <div className="mentors-loading">
-                        <Loader2 className="spinner" size={32} color="#a855f7" />
-                        <p>{isTeacher ? "Loading your schedule..." : "Finding your instructors..."}</p>
+    // ─── TEACHER VIEW (PRESERVED) ──────────────────────────────────
+    if (isTeacher) {
+        return (
+            <div className="doubts-page-wrapper slide-up">
+                <div className="page-header">
+                    <div className="header-info">
+                        <h1 className="premium-title">Student Doubt Requests</h1>
+                        <p className="premium-subtitle">
+                            Review and manage your upcoming 1:1 sessions with students who need guidance.
+                        </p>
                     </div>
-                ) : isTeacher ? (
-                    bookings.length === 0 ? (
+                </div>
+
+                {statusBanner.text && (
+                    <div className={`ai-status-banner ${statusBanner.type}`}>
+                        <span>{statusBanner.text}</span>
+                        <button onClick={() => setStatusBanner({ type: '', text: '' })}>✕</button>
+                    </div>
+                )}
+
+                <div className="mentors-grid">
+                    {loading ? (
+                        <div className="mentors-loading">
+                            <Loader2 className="spinner" size={32} color="#a855f7" />
+                            <p>Loading your schedule...</p>
+                        </div>
+                    ) : bookings.length === 0 ? (
                         <div className="mentors-loading">
                             <CheckCircle2 size={48} color="#22c55e" />
-                            <p>You're all caught up! No pending doubt requests.</p>
+                            <p>You&apos;re all caught up! No pending doubt requests.</p>
                         </div>
                     ) : (
-                        bookings.map(booking => (
+                        bookings.map((booking) => (
                             <div key={booking.id} className="mentor-card booking-card">
                                 <div className="mentor-header">
                                     <div className="mentor-avatar-container">
@@ -285,13 +300,7 @@ export function DoubtsPage({ userRole, userData }) {
                                         <div className="mentor-role-row">
                                             <span className="mentor-role">Student</span>
                                             <span className="mentor-divider">•</span>
-                                            <span className="status-badge" style={{
-                                                background: booking.status === 'confirmed' ? 'rgba(34, 197, 94, 0.1)' : 'rgba(168, 85, 247, 0.1)',
-                                                color: booking.status === 'confirmed' ? '#22c55e' : '#a855f7',
-                                                padding: '2px 8px',
-                                                borderRadius: '12px',
-                                                fontSize: '0.75rem'
-                                            }}>
+                                            <span className={`booking-status-tag ${booking.status}`}>
                                                 {booking.status}
                                             </span>
                                         </div>
@@ -302,7 +311,7 @@ export function DoubtsPage({ userRole, userData }) {
                                     </div>
                                 </div>
 
-                                <div className="mentor-expertise" style={{ marginTop: '1rem', color: 'var(--text-muted)', fontSize: '0.9rem' }}>
+                                <div className="mentor-expertise">
                                     <strong>Topic:</strong> {booking.topic}
                                 </div>
 
@@ -316,90 +325,188 @@ export function DoubtsPage({ userRole, userData }) {
                                             <CheckCircle2 size={18} /> Confirm Session
                                         </button>
                                     ) : (
-                                        <button className="action-btn primary-action-btn" onClick={() => window.open('https://meet.google.com/new', '_blank', 'noopener,noreferrer')}>
+                                        <button
+                                            className="action-btn primary-action-btn"
+                                            onClick={() => window.open('https://meet.google.com/new', '_blank', 'noopener,noreferrer')}
+                                        >
                                             <Video size={18} /> Start Meeting
                                         </button>
                                     )}
                                 </div>
                             </div>
                         ))
-                    )
-                ) : (
-                    mentors.map(mentor => (
-                        <div key={mentor.id} className={`mentor-card ${mentor.isAI ? 'ai-mentor-card' : ''}`}>
+                    )}
+                </div>
+            </div>
+        );
+    }
 
-                            <div className="mentor-header">
-                                <div className="mentor-avatar-container">
-                                    <img src={mentor.image} alt={mentor.name} className={`mentor-avatar ${mentor.isAI ? 'ai-avatar-img' : ''}`} />
-                                    {mentor.isOnline && <div className="online-indicator"></div>}
-                                </div>
-                                <div className="mentor-info">
-                                    <h3 className="mentor-name">{mentor.name}</h3>
-                                    <div className="mentor-role-row">
-                                        <span className="mentor-subject">{mentor.subject}</span>
-                                        <span className="mentor-divider">•</span>
-                                        <span className="mentor-role">{mentor.role}</span>
+    // ─── STUDENT AI TUTOR VIEW (MATCHES REFERENCE IMAGE) ───────────
+    return (
+        <div className="ait-page fade-in">
+            {statusBanner.text && (
+                <div className={`ai-status-banner ${statusBanner.type}`}>
+                    <span>{statusBanner.text}</span>
+                    <button onClick={() => setStatusBanner({ type: '', text: '' })}>✕</button>
+                </div>
+            )}
+
+            <div className="ait-canvas">
+                {/* Left Column: Title + 4 Stacked Quick Prompt Pills */}
+                <div className="ait-left">
+                    <div className="ait-title-block">
+                        <h1 className="ait-title">AI Tutor</h1>
+                        <p className="ait-subtitle">Your personal AI learning assistant</p>
+                    </div>
+
+                    <div className="ait-prompts-stack">
+                        {QUICK_PROMPTS.map((prompt) => (
+                            <button
+                                key={prompt}
+                                type="button"
+                                className="ait-prompt-pill"
+                                onClick={() => askAiTutor(prompt)}
+                                disabled={aiSending}
+                            >
+                                <span className="ait-prompt-icon">
+                                    <Sparkles size={15} />
+                                </span>
+                                <span className="ait-prompt-text">{prompt}</span>
+                            </button>
+                        ))}
+                    </div>
+
+                    {humanMentors.length > 0 && (
+                        <button
+                            type="button"
+                            className="ait-mentors-link"
+                            onClick={() => setShowMentorsModal(true)}
+                        >
+                            <Users size={14} />
+                            <span>Need a human mentor? Message or Book 1:1 ({humanMentors.length})</span>
+                        </button>
+                    )}
+                </div>
+
+                {/* Right Column: 3D Robot Hero / Active Chat + "Ask Anything..." Box */}
+                <div className="ait-right">
+                    <div className="ait-stage">
+                        {aiChatHistory.length === 0 ? (
+                            <div className="ait-robot-stage" />
+                        ) : (
+                            <div className="ait-chat-panel">
+                                <div className="ait-chat-bar">
+                                    <div className="ait-chat-bar-left">
+                                        <span className="ait-online-dot" />
+                                        <span>MentiQ AI Tutor</span>
                                     </div>
-                                    {mentor.phone_number && (
-                                        <div className="mentor-phone-chip">
-                                            <svg className="phone-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
-                                            </svg>
-                                            {mentor.phone_number}
+                                    <button
+                                        type="button"
+                                        className="ait-clear-btn"
+                                        onClick={() => {
+                                            setAiChatHistory([]);
+                                            setAiError('');
+                                        }}
+                                        title="Clear conversation"
+                                    >
+                                        <Trash2 size={14} />
+                                        <span>Clear</span>
+                                    </button>
+                                </div>
+
+                                <div className="ait-thread" ref={aiThreadRef}>
+                                    {aiChatHistory.map((msg) => (
+                                        <div key={msg.id} className={`ait-msg ${msg.sender === 'me' ? 'me' : 'ai'}`}>
+                                            <div className="ait-msg-bubble">{msg.message}</div>
+                                        </div>
+                                    ))}
+                                    {aiSending && (
+                                        <div className="ait-msg ai">
+                                            <div className="ait-msg-bubble typing">
+                                                <span />
+                                                <span />
+                                                <span />
+                                            </div>
                                         </div>
                                     )}
-                                    <div className="mentor-stats">
-                                        <span className="rating"><span className="star">★</span> {mentor.rating}</span>
-                                        <span className="reviews">({mentor.reviews} sessions)</span>
-                                    </div>
                                 </div>
                             </div>
+                        )}
+                    </div>
 
-                            <div className="mentor-expertise">
-                                {mentor.expertise.map((tag, idx) => (
-                                    <span key={idx} className="expertise-tag">{tag}</span>
-                                ))}
-                            </div>
-
-                            <div className="mentor-availability">
-                                <Clock size={16} /> <span>{mentor.availability}</span>
-                            </div>
-
-                            <div className="mentor-actions">
-                                {mentor.isAI ? (
-                                    <>
-                                        <button className="action-btn chat-btn" onClick={() => handleOpenChat(mentor)}>
-                                            <MessageSquare size={18} /> CHAT NOW
-                                        </button>
-                                        <button className="action-btn primary-action-btn" onClick={() => setStatusBanner({ type: 'info', text: 'Live AI voice calls are available on the mobile app; use Chat Now here for instant help.' })}>
-                                            <Video size={18} /> AI VOICE INFO
-                                        </button>
-                                    </>
-                                ) : (
-                                    <>
-                                        <button className="action-btn chat-btn" onClick={() => handleOpenChat(mentor)}>
-                                            <MessageSquare size={18} /> DROP A MESSAGE
-                                        </button>
-                                        <button className="action-btn primary-action-btn" onClick={() => handleBookSession(mentor)}>
-                                            <Calendar size={18} /> BOOK 1:1 SESSION
-                                        </button>
-                                    </>
-                                )}
-                            </div>
+                    {/* Ask Anything Input Box */}
+                    <form
+                        className="ait-ask-box"
+                        onSubmit={(e) => {
+                            e.preventDefault();
+                            askAiTutor();
+                        }}
+                    >
+                        <div className="ait-ask-label">Ask Anything...</div>
+                        {aiError && <div className="ait-ask-error">{aiError}</div>}
+                        <div className="ait-ask-row">
+                            <input
+                                type="text"
+                                className="ait-ask-input"
+                                placeholder="Type your question here..."
+                                value={aiInput}
+                                onChange={(e) => setAiInput(e.target.value)}
+                                disabled={aiSending}
+                            />
+                            <button
+                                type="submit"
+                                className="ait-send-circle"
+                                aria-label="Send question"
+                                disabled={aiSending || !aiInput.trim()}
+                            >
+                                {aiSending ? <Loader2 size={18} className="spinner" /> : <ChevronRight size={20} />}
+                            </button>
                         </div>
-                    ))
-                )}
+                    </form>
+                </div>
             </div>
-            {/* Messaging Modal */}
+
+            {/* Human Mentors Modal (optional secondary access) */}
+            {showMentorsModal && (
+                <div className="chat-modal-overlay fadeIn">
+                    <div className="ait-mentors-modal slide-up">
+                        <div className="chat-modal-header">
+                            <div>
+                                <h3>Course Instructors</h3>
+                                <p>Drop a message or book a 1:1 doubt session</p>
+                            </div>
+                            <button className="close-modal-btn" onClick={() => setShowMentorsModal(false)}>
+                                <X size={18} />
+                            </button>
+                        </div>
+                        <div className="ait-mentors-list">
+                            {humanMentors.map((mentor) => (
+                                <div key={mentor.id} className="ait-mentor-item">
+                                    <div className="ait-mentor-meta">
+                                        <div className="ait-mentor-name">{mentor.name}</div>
+                                        <div className="ait-mentor-sub">{mentor.subject || mentor.role}</div>
+                                    </div>
+                                    <div className="ait-mentor-btns">
+                                        <button type="button" className="ait-m-btn" onClick={() => handleOpenChat(mentor)}>
+                                            Message
+                                        </button>
+                                        <button type="button" className="ait-m-btn primary" onClick={() => handleBookSession(mentor)}>
+                                            Book 1:1
+                                        </button>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Human Mentor Messaging Modal */}
             {chatMode && selectedMentor && (
                 <div className="chat-modal-overlay fadeIn">
                     <div className="chat-modal slide-up">
                         <div className="chat-modal-header">
                             <div className="mentor-header">
-                                <div className="mentor-avatar-container">
-                                    <img src={selectedMentor.image} alt={selectedMentor.name} className="mentor-avatar small" />
-                                    {selectedMentor.isOnline && <div className="online-indicator-header"></div>}
-                                </div>
                                 <div className="mentor-info">
                                     <h3>{selectedMentor.name}</h3>
                                     <p>{selectedMentor.role}</p>
@@ -420,26 +527,9 @@ export function DoubtsPage({ userRole, userData }) {
                                         <div className="bubble-content">{msg.message}</div>
                                         <div className="bubble-time">
                                             {new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                            {msg.sender !== selectedMentor.id && (
-                                                <span className="read-receipt">
-                                                    <svg className="check read" viewBox="0 0 24 24" fill="currentColor">
-                                                        <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z"/>
-                                                    </svg>
-                                                    <svg className="check read" viewBox="0 0 24 24" fill="currentColor">
-                                                        <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z"/>
-                                                    </svg>
-                                                </span>
-                                            )}
                                         </div>
                                     </div>
                                 ))
-                            )}
-                            {sending && (
-                                <div className="typing-indicator">
-                                    <div className="typing-dot"></div>
-                                    <div className="typing-dot"></div>
-                                    <div className="typing-dot"></div>
-                                </div>
                             )}
                         </div>
 
@@ -449,27 +539,27 @@ export function DoubtsPage({ userRole, userData }) {
                                     {chatError}
                                 </div>
                             )}
-                            <input 
-                                type="text" 
-                                placeholder="Type your message..." 
-                                value={newMessage} 
-                                onChange={e => setNewMessage(e.target.value)}
+                            <input
+                                type="text"
+                                placeholder="Type your message..."
+                                value={newMessage}
+                                onChange={(e) => setNewMessage(e.target.value)}
                                 disabled={sending}
                             />
                             <button type="submit" className="send-btn" disabled={sending || !newMessage.trim()}>
-                                {sending ? <Loader2 className="spinner" size={18} /> : "Send"}
+                                {sending ? <Loader2 className="spinner" size={18} /> : 'Send'}
                             </button>
                         </form>
                     </div>
                 </div>
             )}
+
             {/* Booking Modal */}
             {bookingMode && selectedMentor && (
                 <div className="booking-modal-overlay fadeIn">
                     <div className="booking-modal slide-up">
                         <div className="booking-modal-header">
                             <div className="mentor-header">
-                                <img src={selectedMentor.image} alt={selectedMentor.name} className="mentor-avatar small" />
                                 <div className="mentor-info">
                                     <h3>Book Session with {selectedMentor.name}</h3>
                                     <p>{selectedMentor.role}</p>
@@ -512,7 +602,13 @@ export function DoubtsPage({ userRole, userData }) {
 
                             <div className="form-group">
                                 <label><MessageSquare size={18} /> What do you need help with?</label>
-                                <textarea placeholder="Briefly describe your doubt or topic..." required rows="4" value={topic} onChange={e => setTopic(e.target.value)}></textarea>
+                                <textarea
+                                    placeholder="Briefly describe your doubt or topic..."
+                                    required
+                                    rows="4"
+                                    value={topic}
+                                    onChange={(e) => setTopic(e.target.value)}
+                                ></textarea>
                             </div>
 
                             <button type="submit" className="confirm-booking-btn">Confirm Booking</button>

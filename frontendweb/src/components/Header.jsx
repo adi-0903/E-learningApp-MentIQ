@@ -67,7 +67,7 @@ export function Header({ onGetStarted, userData, isLoggedIn, onOpenProfile, onOp
     }, [isLoggedIn, fetchAnnouncements]);
 
     useEffect(() => {
-        // Close dropdown when clicking outside
+        // Close dropdown when clicking outside & support Ctrl+K shortcut for search
         function handleClickOutside(event) {
             if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
                 setIsDropdownOpen(false);
@@ -76,8 +76,21 @@ export function Header({ onGetStarted, userData, isLoggedIn, onOpenProfile, onOp
                 setSearchFocused(false);
             }
         }
+        function handleKeyDown(event) {
+            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+                const input = searchRef.current?.querySelector('input');
+                if (input) {
+                    event.preventDefault();
+                    input.focus();
+                }
+            }
+        }
         document.addEventListener("mousedown", handleClickOutside);
-        return () => document.removeEventListener("mousedown", handleClickOutside);
+        document.addEventListener("keydown", handleKeyDown);
+        return () => {
+            document.removeEventListener("mousedown", handleClickOutside);
+            document.removeEventListener("keydown", handleKeyDown);
+        };
     }, []);
 
     const quickNavItems = [
@@ -97,6 +110,7 @@ export function Header({ onGetStarted, userData, isLoggedIn, onOpenProfile, onOp
             { label: isTeacher ? 'Student Doubts' : 'Doubts & Mentorship', page: 'doubts' },
         ] : []),
         ...(userRole === 'student' ? [
+            { label: 'Assignments', page: 'assignments' },
             { label: 'Course Catalog (Enroll)', page: 'course_catalog' },
             { label: 'My Badges', page: 'badges' },
             { label: 'Leaderboard', page: 'leaderboard' },
@@ -116,55 +130,72 @@ export function Header({ onGetStarted, userData, isLoggedIn, onOpenProfile, onOp
         // We no longer set unread to 0 here; we let the NotificationsPage handle marking read explicitly
     };
 
+    const showSearchBar = !currentPage || currentPage === 'dashboard' || userRole === 'student';
+    const searchPlaceholder =
+        currentPage === 'assignments'
+            ? 'Search assignments...'
+            : currentPage === 'quizzes'
+                ? 'Search quizzes...'
+                : currentPage === 'progress'
+                    ? 'Search progress or milestones...'
+                    : currentPage === 'badges'
+                        ? 'Search certificates...'
+                        : currentPage === 'community'
+                            ? 'Search discussions or study groups...'
+                            : currentPage === 'classroom'
+                    ? 'Search live classes, topics, or instructors... (Ctrl + K)'
+                    : 'Search courses, topics, or quick jump... (Ctrl + K)';
+
     return (
         <header className="header slide-up" style={{ animationDelay: '0.1s' }}>
-            <h1>{getPageTitle()}</h1>
-            <div className="header-right">
-                {(!currentPage || currentPage === 'dashboard') && (
-                    <div className="search-bar" ref={searchRef} style={{ position: 'relative' }}>
-                        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
-                        <input
-                            type="text"
-                            placeholder="Quick jump (courses, badges, doubts)..."
-                            value={searchQuery}
-                            onFocus={() => setSearchFocused(true)}
-                            onChange={(e) => { setSearchQuery(e.target.value); setSearchFocused(true); }}
-                            onKeyDown={(e) => {
-                                if (e.key === 'Enter' && filteredQuickNav.length > 0 && onNavigate) {
-                                    onNavigate(filteredQuickNav[0].page);
-                                    setSearchQuery('');
-                                    setSearchFocused(false);
-                                }
-                            }}
-                        />
-                        {searchFocused && searchQuery.trim() && (
-                            <div className="notifications-dropdown slide-up-fast" style={{ width: '260px', top: '48px', left: 0, right: 'auto' }}>
-                                <div className="notifications-list">
-                                    {filteredQuickNav.length === 0 ? (
-                                        <div className="no-notifications" style={{ padding: '14px' }}>No matching section</div>
-                                    ) : (
-                                        filteredQuickNav.map((item) => (
-                                            <div
-                                                key={item.page}
-                                                className="notification-item"
-                                                style={{ padding: '10px 16px' }}
-                                                onClick={() => {
-                                                    if (onNavigate) onNavigate(item.page);
-                                                    setSearchQuery('');
-                                                    setSearchFocused(false);
-                                                }}
-                                            >
-                                                <div className="notif-content">
-                                                    <h4 style={{ fontSize: '0.88rem' }}>{item.label}</h4>
-                                                </div>
+            {showSearchBar ? (
+                <div className="search-bar header-search-wide" ref={searchRef} style={{ position: 'relative' }}>
+                    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+                    <input
+                        type="text"
+                        placeholder={searchPlaceholder}
+                        value={searchQuery}
+                        onFocus={() => setSearchFocused(true)}
+                        onChange={(e) => { setSearchQuery(e.target.value); setSearchFocused(true); }}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter' && filteredQuickNav.length > 0 && onNavigate) {
+                                onNavigate(filteredQuickNav[0].page);
+                                setSearchQuery('');
+                                setSearchFocused(false);
+                            }
+                        }}
+                    />
+                    {searchFocused && searchQuery.trim() && (
+                        <div className="notifications-dropdown slide-up-fast" style={{ width: '320px', top: '48px', left: 0, right: 'auto' }}>
+                            <div className="notifications-list">
+                                {filteredQuickNav.length === 0 ? (
+                                    <div className="no-notifications" style={{ padding: '14px' }}>No matching section</div>
+                                ) : (
+                                    filteredQuickNav.map((item) => (
+                                        <div
+                                            key={item.page}
+                                            className="notification-item"
+                                            style={{ padding: '10px 16px' }}
+                                            onClick={() => {
+                                                if (onNavigate) onNavigate(item.page);
+                                                setSearchQuery('');
+                                                setSearchFocused(false);
+                                            }}
+                                        >
+                                            <div className="notif-content">
+                                                <h4 style={{ fontSize: '0.88rem' }}>{item.label}</h4>
                                             </div>
-                                        ))
-                                    )}
-                                </div>
+                                        </div>
+                                    ))
+                                )}
                             </div>
-                        )}
-                    </div>
-                )}
+                        </div>
+                    )}
+                </div>
+            ) : (
+                <h1>{getPageTitle()}</h1>
+            )}
+            <div className="header-right">
 
                 {isLoggedIn && !isAdmin && (
                     <div className="notification-wrapper" ref={dropdownRef}>
@@ -220,21 +251,21 @@ export function Header({ onGetStarted, userData, isLoggedIn, onOpenProfile, onOp
                         <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" style={{ width: '16px', height: '16px' }} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
                     </button>
                 ) : (
-                    <div className="header-profile-section container-clickable" onClick={onOpenProfile} style={{ display: 'flex', alignItems: 'center', gap: '12px', marginLeft: '16px', cursor: 'pointer' }}>
-                        <div style={{ textAlign: 'right' }}>
-                            <div style={{ fontSize: '0.9rem', fontWeight: '600', color: 'white' }}>
-                                {userData?.name || 'User'}
-                            </div>
-                            <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.6)', textTransform: 'capitalize' }}>
-                                {userData?.role || 'Student'}
-                            </div>
-                        </div>
+                    <div className="header-profile-section container-clickable" onClick={onOpenProfile} style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' }}>
                         <img
                             src={userData?.profile_avatar || userData?.profile_image_url || userData?.profile_image || getDefaultPortrait(userData?.name)}
                             alt="Profile"
                             onError={(e) => { e.currentTarget.src = getDefaultPortrait(userData?.name); }}
-                            style={{ width: '40px', height: '40px', borderRadius: '50%', objectFit: 'cover', border: '2px solid rgba(255,255,255,0.1)', backgroundColor: '#6b21a8' }}
+                            style={{ width: '38px', height: '38px', borderRadius: '50%', objectFit: 'cover', border: '2px solid rgba(129, 140, 248, 0.35)', backgroundColor: '#4f46e5' }}
                         />
+                        <div style={{ textAlign: 'left' }}>
+                            <div style={{ fontSize: '0.88rem', fontWeight: '600', color: 'white', lineHeight: 1.2 }}>
+                                {userData?.name || 'User'}
+                            </div>
+                            <div style={{ fontSize: '0.73rem', color: '#94a3b8', textTransform: 'capitalize' }}>
+                                {userData?.role || 'Student'} ⌄
+                            </div>
+                        </div>
                     </div>
                 )}
             </div>
