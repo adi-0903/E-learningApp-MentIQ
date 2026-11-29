@@ -366,10 +366,11 @@ class SeedProfessorDemoCommandTests(TestCase):
         self.assertEqual(Assignment.objects.count(), 16)
         self.assertEqual(Quiz.objects.count(), 8)
         self.assertEqual(LiveClass.objects.filter(status='ended').count(), 8)
-        self.assertEqual(student.enrollments.filter(is_active=True).count(), 3)
+        self.assertEqual(student.enrollments.filter(is_active=True).count(), 0)
 
         # Running a second time must remain strictly idempotent
         call_command('seed_professor_demo')
         self.assertEqual(Course.objects.count(), 8)
         self.assertEqual(Lesson.objects.filter(file_type='video').count(), 32)
         self.assertEqual(Assignment.objects.count(), 16)
+        self.assertEqual(student.enrollments.filter(is_active=True).count(), 0)

@@ -533,9 +533,9 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument(
-            '--no-enroll',
+            '--enroll-demo',
             action='store_true',
-            help='Do not auto-enroll existing students with 0 enrollments into starter demo courses.',
+            help='Opt-in: enroll existing students with 0 enrollments into 3 starter demo courses.',
         )
 
     @transaction.atomic
@@ -678,7 +678,7 @@ class Command(BaseCommand):
             counts['live_classes'] += 2
 
         enrolled_students = 0
-        if not options.get('no_enroll'):
+        if options.get('enroll_demo'):
             for student in User.objects.filter(role='student'):
                 if Enrollment.objects.filter(student=student, is_active=True).exists():
                     continue
