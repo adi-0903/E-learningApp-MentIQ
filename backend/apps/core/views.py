@@ -46,17 +46,20 @@ class HealthCheckView(APIView):
             health['services']['cache'] = {'status': 'down', 'type': cache_type, 'error': str(e)}
             health['status'] = 'degraded'
 
-        # Check Celery
-        try:
-            from config.celery import app as celery_app
-            inspector = celery_app.control.inspect(timeout=2.0)
-            active = inspector.active()
-            if active is not None:
-                health['services']['celery'] = {'status': 'up', 'workers': len(active)}
-            else:
-                health['services']['celery'] = {'status': 'down', 'workers': 0}
-        except Exception:
-            health['services']['celery'] = {'status': 'unknown'}
+        # Check Celery (only when Redis broker is enabled in this environment)
+        if getattr(settings, 'REDIS_URL', '') and getattr(settings, 'USE_REMOTE_REDIS', False):
+            try:
+                from config.celery import app as celery_app
+                inspector = celery_app.control.inspect(timeout=1.0)
+                active = inspector.active()
+                if active is not None:
+                    health['services']['celery'] = {'status': 'up', 'workers': len(active)}
+                else:
+                    health['services']['celery'] = {'status': 'down', 'workers': 0}
+            except Exception:
+                health['services']['celery'] = {'status': 'unknown'}
+        else:
+            health['services']['celery'] = {'status': 'disabled'}
 
         status_code = status.HTTP_200_OK if health['status'] == 'healthy' else status.HTTP_503_SERVICE_UNAVAILABLE
         return Response(health, status=status_code)

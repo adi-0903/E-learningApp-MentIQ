@@ -47,7 +47,7 @@ if is_insecure_key:
 else:
     SECRET_KEY = _secret_key_env.strip()
 
-ALLOWED_HOSTS = ['*'] if DEBUG else env.list('ALLOWED_HOSTS', ['localhost', '127.0.0.1'])
+ALLOWED_HOSTS = ['*'] if DEBUG else env.list('ALLOWED_HOSTS', ['localhost', '127.0.0.1', '.onrender.com'])
 
 # Application definition
 INSTALLED_APPS = [
@@ -235,9 +235,15 @@ CORS_ALLOWED_ORIGINS = env.list(
     'CORS_ALLOWED_ORIGINS',
     ['http://localhost:3000', 'http://localhost:8081', 'http://localhost:5173']
 )
+CORS_ALLOWED_ORIGIN_REGEXES = env.list(
+    'CORS_ALLOWED_ORIGIN_REGEXES',
+    [r'^https://.*\.vercel\.app$'] if not DEBUG else [],
+)
 CSRF_TRUSTED_ORIGINS = env.list(
     'CSRF_TRUSTED_ORIGINS',
     ['http://localhost:3000', 'http://localhost:8081', 'http://localhost:5173']
+    if DEBUG
+    else ['https://*.vercel.app', 'https://*.onrender.com'],
 )
 CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_METHODS = [
@@ -422,6 +428,7 @@ LOGGING = {
 
 # Security Settings for Production
 if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
     SECURE_SSL_REDIRECT = True
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
