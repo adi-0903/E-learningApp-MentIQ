@@ -133,6 +133,14 @@ class StudentProgressAnalyticsTests(TestCase):
 
         client = APIClient()
         client.force_authenticate(user=student)
+        blocked = client.get('/api/v1/students/progress-analytics/?timeframe=3m')
+        self.assertEqual(blocked.status_code, status.HTTP_403_FORBIDDEN)
+
+        from apps.payments.models import PremiumPlan, StudentSubscription, ensure_default_premium_plans
+        ensure_default_premium_plans()
+        starter = PremiumPlan.objects.get(tier='starter')
+        StudentSubscription.objects.create(student=student, plan=starter, is_active=True)
+
         res = client.get('/api/v1/students/progress-analytics/?timeframe=3m')
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertTrue(res.data['success'])

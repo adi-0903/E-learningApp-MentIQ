@@ -38,6 +38,12 @@ class EnrollView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
+        # Enforce subscription course limit before enrolling
+        from apps.payments.entitlements import check_course_enrollment_limit
+        limit_resp = check_course_enrollment_limit(request.user, course_id=course.id)
+        if limit_resp is not None:
+            return limit_resp
+
         # Require verified payment before enrolling in paid courses
         if not course.is_free and course.price > 0:
             from apps.payments.models import Payment

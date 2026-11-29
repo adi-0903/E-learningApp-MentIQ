@@ -90,7 +90,6 @@ INSTALLED_APPS = [
     'apps.intelligence',
     'apps.emails',
     'apps.attendance',
-    'apps.admin_panel',
     'apps.offline',
     'apps.parents',
     'apps.community',

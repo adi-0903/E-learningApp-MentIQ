@@ -8,13 +8,34 @@ User = get_user_model()
 
 class CommunityAPITests(APITestCase):
     def setUp(self):
+        self.free_student = User.objects.create_user(
+            email='community_free@mentiq.com',
+            password='Password123!',
+            name='Free Community Student',
+            role='student',
+        )
         self.student = User.objects.create_user(
             email='community_student@mentiq.com',
             password='Password123!',
             name='Community Student',
             role='student',
         )
+        from apps.payments.models import PremiumPlan, StudentSubscription, ensure_default_premium_plans
+        ensure_default_premium_plans()
+        StudentSubscription.objects.create(
+            student=self.student,
+            plan=PremiumPlan.objects.get(tier='starter'),
+            is_active=True,
+        )
         self.client.force_authenticate(user=self.student)
+
+    def test_free_student_blocked_from_community(self):
+        self.client.force_authenticate(user=self.free_student)
+        list_res = self.client.get(reverse('community:post-list-create'))
+        self.assertEqual(list_res.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(list_res.data['feature'], 'community_access')
+        groups_res = self.client.get(reverse('community:group-list-create'))
+        self.assertEqual(groups_res.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_create_like_and_reply_post(self):
         create_res = self.client.post(reverse('community:post-list-create'), {

@@ -14,12 +14,36 @@ vi.mock('../api', () => ({
     default: apiMocks,
     API_URL: 'http://localhost:8000/api/v1/',
     cognitiveAPI: { sendPulse: vi.fn().mockResolvedValue({}) },
+    premiumAPI: {
+        getPlans: () => apiMocks.get('payments/plans/'),
+        subscribe: (id, cycle) => apiMocks.post(`payments/plans/${id}/subscribe/`, { billing_cycle: cycle }),
+    },
+    assignmentAPI: {
+        list: (params) => apiMocks.get('assignments/', { params }),
+        submit: (id, payload) => apiMocks.post(`assignments/${id}/submit/`, payload),
+    },
+    studentAnalyticsAPI: {
+        getDashboard: () => apiMocks.get('students/dashboard/'),
+        getProgressAnalytics: (timeframe) => apiMocks.get('students/progress-analytics/', { params: { timeframe } }),
+    },
 }));
 
 vi.mock('../api.js', () => ({
     default: apiMocks,
     API_URL: 'http://localhost:8000/api/v1/',
     cognitiveAPI: { sendPulse: vi.fn().mockResolvedValue({}) },
+    premiumAPI: {
+        getPlans: () => apiMocks.get('payments/plans/'),
+        subscribe: (id, cycle) => apiMocks.post(`payments/plans/${id}/subscribe/`, { billing_cycle: cycle }),
+    },
+    assignmentAPI: {
+        list: (params) => apiMocks.get('assignments/', { params }),
+        submit: (id, payload) => apiMocks.post(`assignments/${id}/submit/`, payload),
+    },
+    studentAnalyticsAPI: {
+        getDashboard: () => apiMocks.get('students/dashboard/'),
+        getProgressAnalytics: (timeframe) => apiMocks.get('students/progress-analytics/', { params: { timeframe } }),
+    },
 }));
 
 import { QuizResultPage } from '../components/QuizResultPage';
@@ -29,11 +53,13 @@ import BadgeCard from '../components/BadgeCard';
 import { ContactUsPage } from '../components/ContactUsPage';
 import { DoubtsPage } from '../components/DoubtsPage';
 import { Header } from '../components/Header';
-import { AdminParents } from '../admin/AdminParents';
-import { AdminPremium } from '../admin/AdminPremium';
+import { PremiumPage } from '../components/PremiumPage';
 import { AnnouncementPopup } from '../components/AnnouncementPopup';
 import { LoginPage } from '../components/LoginPage';
 import { StudentDashboard } from '../components/StudentDashboard';
+import { AssignmentsPage } from '../components/AssignmentsPage';
+import { CourseCatalogPage } from '../components/CourseCatalogPage';
+import { QuizzesPage } from '../components/QuizzesPage';
 
 describe('Component verification suite', () => {
     beforeEach(() => {
@@ -243,7 +269,7 @@ describe('Component verification suite', () => {
         });
     });
 
-    it('Header supports admin quick-jump search and scopes unread announcements per user', async () => {
+    it('Header supports quick-jump search and scopes unread announcements per user', async () => {
         const onNavigate = vi.fn();
         apiMocks.get.mockResolvedValue({
             data: [
@@ -253,25 +279,7 @@ describe('Component verification suite', () => {
         });
         localStorage.setItem('read_announcements_u1', JSON.stringify(['a1']));
 
-        const { rerender } = render(
-            <Header
-                isLoggedIn
-                currentPage="dashboard"
-                userRole="admin"
-                userData={{ id: 'admin-1', name: 'Root Admin', role: 'admin' }}
-                onNavigate={onNavigate}
-                onOpenProfile={vi.fn()}
-                onOpenNotifications={vi.fn()}
-                onGetStarted={vi.fn()}
-            />
-        );
-
-        const searchInput = screen.getByPlaceholderText(/Quick jump/i);
-        fireEvent.change(searchInput, { target: { value: 'Teach' } });
-        fireEvent.click(await screen.findByText('Manage Teachers'));
-        expect(onNavigate).toHaveBeenCalledWith('admin_teachers');
-
-        rerender(
+        render(
             <Header
                 isLoggedIn
                 currentPage="dashboard"
@@ -284,41 +292,50 @@ describe('Component verification suite', () => {
             />
         );
 
+        const searchInput = screen.getByPlaceholderText(/Search courses/i);
+        fireEvent.change(searchInput, { target: { value: 'Prem' } });
+        fireEvent.click(await screen.findByText('Go Premium'));
+        expect(onNavigate).toHaveBeenCalledWith('premium');
+
         expect(await screen.findByText('1')).toBeInTheDocument();
     });
 
-    it('AdminParents paginates long parent lists and filters cleanly', async () => {
-        const parents = Array.from({ length: 23 }, (_, idx) => ({
-            id: `p-${idx + 1}`,
-            parent_id: 100 + idx + 1,
-            name: `Parent ${idx + 1}`,
-            email: `parent${idx + 1}@example.com`,
-            children: [],
-            is_active: true,
-            created_at: '2026-01-01T00:00:00Z',
-        }));
-        apiMocks.get.mockResolvedValue({ data: { success: true, data: parents } });
+    it('PremiumPage renders plans and displays API error when fetch fails', async () => {
+        apiMocks.get.mockRejectedValueOnce({ response: { data: { error: { message: 'Subscription service down' } } } });
 
-        render(<AdminParents onBack={vi.fn()} onViewDetail={vi.fn()} />);
-
-        expect(await screen.findByText('Parent 1')).toBeInTheDocument();
-        expect(screen.queryByText('Parent 21')).not.toBeInTheDocument();
-
-        fireEvent.click(screen.getByRole('button', { name: /Next/i }));
-        expect(await screen.findByText('Parent 21')).toBeInTheDocument();
-
-        fireEvent.change(screen.getByPlaceholderText(/Search by name, email or ID/i), {
-            target: { value: 'Parent 3' },
-        });
-        expect(screen.getByText('Parent 3')).toBeInTheDocument();
-    });
-
-    it('AdminPremium displays API error alert when plan fetch fails', async () => {
-        apiMocks.get.mockRejectedValue({ response: { data: { error: { message: 'Subscription service down' } } } });
-
-        render(<AdminPremium />);
-
+        const { unmount } = render(<PremiumPage onContact={vi.fn()} onBrowseCourses={vi.fn()} />);
         expect(await screen.findByText('Subscription service down')).toBeInTheDocument();
+        unmount();
+
+        apiMocks.get.mockResolvedValueOnce({
+            data: {
+                success: true,
+                active_plan_id: null,
+                data: [
+                    {
+                        id: 'plan-pro',
+                        tier: 'pro',
+                        name: 'MentiQ Pro',
+                        description: 'Pro access',
+                        quarterly_price: '1999.00',
+                        annual_price: '4999.00',
+                        currency: 'INR',
+                        max_courses: -1,
+                        max_downloads: -1,
+                        ai_tutor_access: true,
+                        live_classes_access: true,
+                        certificate_access: true,
+                        analytics_access: true,
+                        priority_support: false,
+                        custom_features: [],
+                        is_popular: true,
+                        badge_text: 'Most Popular',
+                    },
+                ],
+            },
+        });
+        render(<PremiumPage onContact={vi.fn()} onBrowseCourses={vi.fn()} />);
+        expect((await screen.findAllByText('MentiQ Pro')).length).toBeGreaterThanOrEqual(1);
     });
 
     it('AnnouncementPopup scopes dismissed HIGH-priority announcements per user account', async () => {
@@ -438,5 +455,166 @@ describe('Component verification suite', () => {
 
         fireEvent.click(screen.getByText('Machine Learning'));
         expect(onContinueCourse).toHaveBeenCalledWith('c-1');
+    });
+
+    it('AssignmentsPage locks Free-tier students with upgrade CTA and renders assignments for Paid students', async () => {
+        const onUpgrade = vi.fn();
+        const freeUser = {
+            id: 'stu-free',
+            role: 'student',
+            entitlements: { is_free_tier: true, max_courses: 5, assignments_access: false },
+        };
+        const { rerender } = render(
+            <AssignmentsPage userData={freeUser} onUpgrade={onUpgrade} onBrowseCourses={vi.fn()} />
+        );
+
+        expect(await screen.findByText('Assignments Require a Paid Plan')).toBeInTheDocument();
+        expect(apiMocks.get).not.toHaveBeenCalledWith('assignments/', expect.anything());
+        fireEvent.click(screen.getByRole('button', { name: /Upgrade to Unlock/i }));
+        expect(onUpgrade).toHaveBeenCalledTimes(1);
+
+        apiMocks.get.mockImplementation((url) => {
+            if (url === 'assignments/') {
+                return Promise.resolve({
+                    data: {
+                        success: true,
+                        data: [{ id: 'asg-1', title: 'Neural Net Lab', course: 'c1', course_title: 'AI 101' }],
+                    },
+                });
+            }
+            return Promise.resolve({ data: { success: true, data: { overall_progress: 50 } } });
+        });
+
+        rerender(
+            <AssignmentsPage
+                userData={{
+                    id: 'stu-paid',
+                    role: 'student',
+                    entitlements: { is_free_tier: false, max_courses: -1, assignments_access: true },
+                }}
+                onUpgrade={onUpgrade}
+            />
+        );
+        expect(await screen.findByText('Neural Net Lab')).toBeInTheDocument();
+    });
+
+    it('CourseCatalogPage enforces 5-course cap for Free-tier students and routes excess enrollments to upgrade', async () => {
+        const onUpgrade = vi.fn();
+        const enrolledFive = Array.from({ length: 5 }, (_, i) => ({ id: `enr-${i}`, title: `Enrolled ${i}` }));
+        apiMocks.get.mockImplementation((url) => {
+            if (url === 'courses/') {
+                return Promise.resolve({
+                    data: {
+                        data: [
+                            ...enrolledFive,
+                            { id: 'c-extra', title: 'Sixth Course', is_free: true, price: 0, lesson_count: 4 },
+                        ],
+                    },
+                });
+            }
+            if (url === 'students/courses/') {
+                return Promise.resolve({ data: { data: enrolledFive } });
+            }
+            return Promise.resolve({ data: { data: [] } });
+        });
+
+        render(
+            <CourseCatalogPage
+                userData={{
+                    id: 'stu-free',
+                    role: 'student',
+                    entitlements: { is_free_tier: true, max_courses: 5 },
+                }}
+                onBack={vi.fn()}
+                onUpgrade={onUpgrade}
+            />
+        );
+
+        expect(await screen.findByText('Free Plan Course Limit Reached (5 / 5 Courses)')).toBeInTheDocument();
+        const upgradeBtn = screen.getByRole('button', { name: /Upgrade to Enroll/i });
+        fireEvent.click(upgradeBtn);
+        expect(onUpgrade).toHaveBeenCalledTimes(1);
+        expect(apiMocks.post).not.toHaveBeenCalledWith('enrollments/enroll/', expect.anything());
+    });
+
+    it('QuizzesPage and DoubtsPage isolate Starter vs Pro entitlements accurately', async () => {
+        const onUpgrade = vi.fn();
+        const starterUser = {
+            id: 'stu-starter',
+            role: 'student',
+            entitlements: {
+                tier: 'starter',
+                plan_name: 'MentiQ Starter',
+                is_free_tier: false,
+                max_courses: 5,
+                quizzes_access: true,
+                ai_tutor_access: false,
+            },
+        };
+
+        apiMocks.get.mockResolvedValue({ data: { data: [] } });
+        const { unmount } = render(
+            <DoubtsPage userRole="student" userData={starterUser} onUpgrade={onUpgrade} />
+        );
+        expect(await screen.findByText('24/7 AI Tutor Requires MentiQ Pro or Ultimate')).toBeInTheDocument();
+        expect(screen.getByText(/MentiQ Starter/)).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: /Upgrade to Pro/i }));
+        expect(onUpgrade).toHaveBeenCalledTimes(1);
+        unmount();
+
+        apiMocks.get.mockResolvedValue({
+            data: {
+                data: [{ id: 'qz-1', title: 'Python Basics', question_count: 5, duration: 10 }],
+            },
+        });
+        render(
+            <QuizzesPage userData={starterUser} onTakeQuiz={vi.fn()} onBrowseCourses={vi.fn()} onUpgrade={onUpgrade} />
+        );
+        expect(await screen.findByText('Python Basics')).toBeInTheDocument();
+    });
+
+    it('ContactUsPage locks Priority 24/7 Support for Pro and activates priority escalation for Ultimate', async () => {
+        const onUpgrade = vi.fn();
+        const proUser = {
+            id: 'stu-pro',
+            name: 'Pro Learner',
+            email: 'pro@mentiq.com',
+            role: 'student',
+            entitlements: { tier: 'pro', plan_name: 'MentiQ Pro', priority_support: false },
+        };
+        const { rerender } = render(
+            <ContactUsPage onBack={vi.fn()} userData={proUser} onUpgrade={onUpgrade} />
+        );
+        expect(screen.getByText(/Priority 24\/7 Support is locked on MentiQ Pro/)).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: /Upgrade to Ultimate/i }));
+        expect(onUpgrade).toHaveBeenCalledTimes(1);
+
+        apiMocks.post.mockResolvedValue({ data: { success: true } });
+        rerender(
+            <ContactUsPage
+                onBack={vi.fn()}
+                userData={{
+                    ...proUser,
+                    entitlements: { tier: 'ultimate', plan_name: 'MentiQ Ultimate', priority_support: true },
+                }}
+                onUpgrade={onUpgrade}
+            />
+        );
+        expect(screen.getByText(/Priority 24\/7 Support active on your MentiQ Ultimate plan/)).toBeInTheDocument();
+        fireEvent.change(screen.getByRole('combobox'), { target: { name: 'subject', value: 'Technical Support' } });
+        fireEvent.change(screen.getByPlaceholderText('Write your message here...'), {
+            target: { name: 'message', value: 'Need immediate priority help' },
+        });
+        fireEvent.click(screen.getByRole('button', { name: /send message/i }));
+
+        await waitFor(() => {
+            expect(apiMocks.post).toHaveBeenCalledWith('emails/contact/', {
+                name: 'Pro Learner',
+                email: 'pro@mentiq.com',
+                subject: 'Technical Support',
+                message: 'Need immediate priority help',
+                is_priority: true,
+            });
+        });
     });
 });

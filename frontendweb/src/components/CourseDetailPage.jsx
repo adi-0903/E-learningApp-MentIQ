@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import './NotificationsPage.css'; // Reusing premium layouts
 import api from '../api';
-import { extractList, getAvatarFallback, extractApiError } from '../utils/helpers';
+import { extractList, getAvatarFallback, extractApiError, hasFeatureAccess } from '../utils/helpers';
+import { UpgradeLockCard } from './UpgradeLockCard';
 
-export function CourseDetailPage({ courseId, onBack, onTakeQuiz, onStartLesson }) {
+export function CourseDetailPage({ courseId, onBack, onTakeQuiz, onStartLesson, userData, onUpgrade }) {
+    const hasQuizAccess = hasFeatureAccess(userData, 'quizzes_access');
     const [course, setCourse] = useState(null);
     const [lessons, setLessons] = useState([]);
     const [quizzes, setQuizzes] = useState([]);
@@ -18,7 +20,7 @@ export function CourseDetailPage({ courseId, onBack, onTakeQuiz, onStartLesson }
                 const [courseRes, lessonsRes, quizzesRes] = await Promise.all([
                     api.get(`courses/${courseId}/`),
                     api.get(`lessons/?course=${courseId}`),
-                    api.get(`quizzes/?course=${courseId}`)
+                    hasQuizAccess ? api.get(`quizzes/?course=${courseId}`).catch(() => null) : Promise.resolve(null),
                 ]);
 
                 if (courseRes.data && courseRes.data.success) {
@@ -26,7 +28,7 @@ export function CourseDetailPage({ courseId, onBack, onTakeQuiz, onStartLesson }
                 }
 
                 setLessons(extractList(lessonsRes));
-                setQuizzes(extractList(quizzesRes));
+                setQuizzes(quizzesRes ? extractList(quizzesRes) : []);
             } catch (err) {
                 console.error("Error fetching course details:", err);
                 setErrorMsg(extractApiError(err, 'Failed to load course details.'));
@@ -37,7 +39,7 @@ export function CourseDetailPage({ courseId, onBack, onTakeQuiz, onStartLesson }
 
         if (courseId) fetchDetails();
         else setIsLoading(false);
-    }, [courseId]);
+    }, [courseId, hasQuizAccess]);
 
     if (isLoading) {
         return (
@@ -138,7 +140,16 @@ export function CourseDetailPage({ courseId, onBack, onTakeQuiz, onStartLesson }
                 <div className="course-sidebar-info">
                     <div className="card" style={{ padding: '1.5rem', background: 'linear-gradient(135deg, rgba(99, 102, 241, 0.1) 0%, rgba(168, 85, 247, 0.1) 100%)', border: '1px solid rgba(99, 102, 241, 0.2)' }}>
                         <h3 style={{ color: 'white', marginBottom: '1.5rem' }}>Quizzes</h3>
-                        {quizzes.length === 0 ? (
+                        {!hasQuizAccess ? (
+                            <UpgradeLockCard
+                                compact
+                                title="Quizzes Locked"
+                                description="Upgrade to Starter, Pro, or Ultimate to take course quizzes."
+                                requiredPlan="Starter+"
+                                ctaLabel="Upgrade Plan"
+                                onUpgrade={onUpgrade}
+                            />
+                        ) : quizzes.length === 0 ? (
                             <p style={{ color: '#94a3b8', fontSize: '0.9rem' }}>No quizzes available yet.</p>
                         ) : (
                             quizzes.map(quiz => (

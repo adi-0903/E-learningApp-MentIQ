@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import './ContactUsPage.css';
 import api from '../api';
-import { extractApiError } from '../utils/helpers';
+import { extractApiError, hasFeatureAccess, getPlanName } from '../utils/helpers';
 import {
     ArrowLeft,
     Mail,
@@ -12,10 +12,15 @@ import {
     Github,
     Twitter,
     Linkedin,
-    ShieldCheck
+    ShieldCheck,
+    Lock,
+    Crown,
 } from 'lucide-react';
 
-export const ContactUsPage = ({ onBack, userData }) => {
+export const ContactUsPage = ({ onBack, userData, onUpgrade }) => {
+    const hasPrioritySupport = hasFeatureAccess(userData, 'priority_support');
+    const planName = getPlanName(userData);
+    const [usePriority, setUsePriority] = useState(hasPrioritySupport);
     const [formData, setFormData] = useState({
         name: userData?.name || '',
         email: userData?.email || '',
@@ -34,6 +39,7 @@ export const ContactUsPage = ({ onBack, userData }) => {
                 name: userData.full_name || userData.name || '',
                 email: userData.email || ''
             }));
+            setUsePriority(hasFeatureAccess(userData, 'priority_support'));
         }
     }, [userData]);
 
@@ -48,12 +54,16 @@ export const ContactUsPage = ({ onBack, userData }) => {
         setErrorMsg('');
 
         try {
-            await api.post('emails/contact/', {
+            const payload = {
                 name: formData.name.trim(),
                 email: formData.email.trim(),
                 subject: formData.subject,
                 message: formData.message.trim(),
-            });
+            };
+            if (userData?.entitlements && hasPrioritySupport && usePriority) {
+                payload.is_priority = true;
+            }
+            await api.post('emails/contact/', payload);
             setSubmitted(true);
             setFormData({
                 name: userData?.full_name || userData?.name || '',
@@ -142,6 +152,59 @@ export const ContactUsPage = ({ onBack, userData }) => {
                             <MessageSquare className="form-header-icon" />
                             <h2>Send a Message</h2>
                         </div>
+
+                        {userData?.role === 'student' && (
+                            <div
+                                style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    gap: '12px',
+                                    flexWrap: 'wrap',
+                                    padding: '12px 14px',
+                                    marginBottom: '16px',
+                                    borderRadius: '12px',
+                                    background: hasPrioritySupport ? 'rgba(245, 158, 11, 0.12)' : 'rgba(255, 255, 255, 0.04)',
+                                    border: hasPrioritySupport ? '1px solid rgba(245, 158, 11, 0.35)' : '1px solid rgba(255, 255, 255, 0.1)',
+                                }}
+                            >
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.88rem', color: '#e2e8f0' }}>
+                                    {hasPrioritySupport ? <Crown size={16} color="#fbbf24" /> : <Lock size={15} color="#94a3b8" />}
+                                    <span>
+                                        {hasPrioritySupport
+                                            ? 'Priority 24/7 Support active on your MentiQ Ultimate plan'
+                                            : `Priority 24/7 Support is locked on ${planName} (Ultimate plan only)`}
+                                    </span>
+                                </div>
+                                {hasPrioritySupport ? (
+                                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.84rem', color: '#fde68a', cursor: 'pointer' }}>
+                                        <input
+                                            type="checkbox"
+                                            checked={usePriority}
+                                            onChange={(e) => setUsePriority(e.target.checked)}
+                                        />
+                                        <span>Priority Escalation</span>
+                                    </label>
+                                ) : onUpgrade ? (
+                                    <button
+                                        type="button"
+                                        onClick={onUpgrade}
+                                        style={{
+                                            border: 'none',
+                                            borderRadius: '8px',
+                                            padding: '6px 12px',
+                                            background: 'linear-gradient(135deg, #7c3aed, #2563eb)',
+                                            color: '#fff',
+                                            fontSize: '0.8rem',
+                                            fontWeight: 600,
+                                            cursor: 'pointer',
+                                        }}
+                                    >
+                                        Upgrade to Ultimate
+                                    </button>
+                                ) : null}
+                            </div>
+                        )}
 
                         <div className="form-row">
                             <div className="form-group-modern">

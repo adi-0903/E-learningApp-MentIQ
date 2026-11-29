@@ -14,7 +14,8 @@ import {
 } from 'lucide-react';
 import './CommunityPage.css';
 import { communityAPI } from '../api';
-import { extractList, extractApiError } from '../utils/helpers';
+import { extractList, extractApiError, hasFeatureAccess, isUpgradeRequiredError, getPlanName } from '../utils/helpers';
+import { UpgradeLockCard } from './UpgradeLockCard';
 
 const AVATAR_TONES = ['amber', 'gold', 'indigo', 'teal', 'purple'];
 
@@ -41,12 +42,15 @@ const formatTimeAgo = (iso) => {
     return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 };
 
-export function CommunityPage() {
+export function CommunityPage({ userData, onUpgrade }) {
+    const hasAccess = hasFeatureAccess(userData, 'community_access');
+    const planName = getPlanName(userData);
     const [activeTab, setActiveTab] = useState('discussions');
     const [posts, setPosts] = useState([]);
     const [groups, setGroups] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
     const [errorMsg, setErrorMsg] = useState('');
+    const [upgradeLocked, setUpgradeLocked] = useState(false);
 
     const [openReplyId, setOpenReplyId] = useState(null);
     const [replyDrafts, setReplyDrafts] = useState({});
@@ -61,8 +65,16 @@ export function CommunityPage() {
     const [isSubmittingGroup, setIsSubmittingGroup] = useState(false);
 
     const fetchCommunityData = useCallback(async (tab = activeTab) => {
+        if (!hasAccess) {
+            setUpgradeLocked(true);
+            setPosts([]);
+            setGroups([]);
+            setIsLoading(false);
+            return;
+        }
         setIsLoading(true);
         setErrorMsg('');
+        setUpgradeLocked(false);
         try {
             const postTab = tab === 'trending' ? 'trending' : 'discussions';
             const [postsRes, groupsRes] = await Promise.all([
@@ -73,11 +85,15 @@ export function CommunityPage() {
             setGroups(extractList(groupsRes));
         } catch (err) {
             console.error('Error loading community:', err);
-            setErrorMsg(extractApiError(err, 'Failed to load community feed.'));
+            if (isUpgradeRequiredError(err)) {
+                setUpgradeLocked(true);
+            } else {
+                setErrorMsg(extractApiError(err, 'Failed to load community feed.'));
+            }
         } finally {
             setIsLoading(false);
         }
-    }, [activeTab]);
+    }, [activeTab, hasAccess]);
 
     useEffect(() => {
         fetchCommunityData(activeTab);
@@ -195,6 +211,26 @@ export function CommunityPage() {
             setErrorMsg(extractApiError(err, 'Could not update group membership.'));
         }
     };
+
+    if (!hasAccess || upgradeLocked) {
+        return (
+            <div className="com-page fade-in">
+                <div className="com-header-row">
+                    <div>
+                        <h1 className="com-title">Community</h1>
+                        <p className="com-subtitle">Connect, Discuss and Grow Together</p>
+                    </div>
+                </div>
+
+                <UpgradeLockCard
+                    title="Community & Study Groups Require a Paid Plan"
+                    description={`Your current plan (${planName}) includes course access only. Upgrade to MentiQ Starter, Pro, or Ultimate to join discussions and study groups.`}
+                    requiredPlan="Starter, Pro, or Ultimate"
+                    onUpgrade={onUpgrade}
+                />
+            </div>
+        );
+    }
 
     return (
         <div className="com-page fade-in">

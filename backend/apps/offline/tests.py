@@ -200,3 +200,55 @@ class OfflineViewsAndSyncRegressionTests(TestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         lp = LessonProgress.objects.get(student=self.student, lesson=self.lesson)
         self.assertTrue(lp.completed)
+
+    def test_download_limits_per_plan(self):
+        from apps.payments.models import PremiumPlan, StudentSubscription, ensure_default_premium_plans
+
+        ensure_default_premium_plans()
+        self.client.force_authenticate(user=self.student)
+
+        # Free user blocked (0 downloads allowed)
+        free_resp = self.client.post('/api/v1/offline/download/', {
+            'micro_lesson_id': str(self.micro_lesson.id),
+        }, format='json')
+        self.assertEqual(free_resp.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(free_resp.data['feature'], 'offline_downloads')
+
+        # Starter allows up to 15 downloads
+        starter = PremiumPlan.objects.get(tier='starter')
+        StudentSubscription.objects.create(student=self.student, plan=starter, is_active=True)
+
+        extra_micros = []
+        for idx in range(2, 18):
+            ls = Lesson.objects.create(course=self.course, title=f'DL {idx}', sequence_number=idx)
+            extra_micros.append(MicroLesson.objects.create(
+                lesson=ls,
+                compressed_video_url=f'https://example.com/v{idx}.mp4',
+                file_size_bytes=1024,
+                duration_seconds=60,
+                compression_status=MicroLesson.CompressionStatus.COMPLETED,
+            ))
+
+        # Fill 15 distinct downloads on Starter
+        self.assertEqual(
+            self.client.post('/api/v1/offline/download/', {'micro_lesson_id': str(self.micro_lesson.id)}, format='json').status_code,
+            status.HTTP_201_CREATED,
+        )
+        for m in extra_micros[:14]:
+            r = self.client.post('/api/v1/offline/download/', {'micro_lesson_id': str(m.id)}, format='json')
+            self.assertEqual(r.status_code, status.HTTP_201_CREATED)
+
+        # 16th distinct download is blocked on Starter
+        capped = self.client.post('/api/v1/offline/download/', {'micro_lesson_id': str(extra_micros[14].id)}, format='json')
+        self.assertEqual(capped.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(capped.data['code'], 'download_limit_reached')
+
+        # Re-downloading already-downloaded lesson still succeeds
+        redownload = self.client.post('/api/v1/offline/download/', {'micro_lesson_id': str(self.micro_lesson.id)}, format='json')
+        self.assertEqual(redownload.status_code, status.HTTP_200_OK)
+
+        # Upgrading to Pro (50 downloads) unlocks the 16th download immediately
+        StudentSubscription.objects.filter(student=self.student, is_active=True).update(is_active=False)
+        StudentSubscription.objects.create(student=self.student, plan=PremiumPlan.objects.get(tier='pro'), is_active=True)
+        pro_allowed = self.client.post('/api/v1/offline/download/', {'micro_lesson_id': str(extra_micros[14].id)}, format='json')
+        self.assertEqual(pro_allowed.status_code, status.HTTP_201_CREATED)

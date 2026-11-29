@@ -752,6 +752,11 @@ class StudentProgressAnalyticsView(APIView):
     def get(self, request):
         from datetime import timedelta
         from django.utils import timezone
+        from apps.payments.entitlements import require_feature_response
+
+        denied = require_feature_response(request.user, 'analytics_access')
+        if denied is not None:
+            return denied
 
         student = request.user
         timeframe = (request.query_params.get('timeframe') or '6m').lower()

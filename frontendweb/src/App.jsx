@@ -7,11 +7,8 @@ import { AnnouncementPopup } from './components/AnnouncementPopup';
 import api from './api';
 
 const RESTORABLE_PAGES = new Set([
-    'dashboard', 'courses', 'assignments', 'quizzes', 'progress', 'community', 'classroom', 'doubts', 'badges', 'leaderboard',
+    'dashboard', 'courses', 'assignments', 'quizzes', 'progress', 'community', 'classroom', 'doubts', 'badges', 'leaderboard', 'premium',
     'notifications', 'contact', 'profile', 'course_catalog', 'parents',
-    'admin_teachers', 'admin_students', 'admin_parents', 'admin_courses',
-    'admin_enrollments', 'admin_announcements', 'admin_premium',
-    'admin_attendance', 'admin_add_teacher', 'admin_add_student',
 ]);
 
 const NAV_CTX_KEY = 'mentiq_nav_ctx';
@@ -52,7 +49,6 @@ function resolveRestorablePage(hashPage, navCtx = {}) {
     if (hashPage === 'quiz_result') {
         return navCtx.quizResult ? 'quiz_result' : (navCtx.selectedCourseId ? 'course_detail' : 'courses');
     }
-    if (hashPage === 'admin_user_detail') return navCtx.adminSelectedUserId ? 'admin_user_detail' : 'dashboard';
     return RESTORABLE_PAGES.has(hashPage) ? hashPage : 'dashboard';
 }
 
@@ -85,19 +81,7 @@ const LessonViewPage = lazy(() => import('./components/LessonViewPage').then(m =
 const TeacherParents = lazy(() => import('./components/TeacherParents').then(m => ({ default: m.TeacherParents })));
 const BadgeGallery = lazy(() => import('./components/BadgeGallery'));
 const LeaderboardPage = lazy(() => import('./components/LeaderboardPage'));
-
-// Lazy-loaded Admin suite
-const AdminDashboard = lazy(() => import('./admin/AdminDashboard').then(m => ({ default: m.AdminDashboard })));
-const AdminTeachers = lazy(() => import('./admin/AdminTeachers').then(m => ({ default: m.AdminTeachers })));
-const AdminStudents = lazy(() => import('./admin/AdminStudents').then(m => ({ default: m.AdminStudents })));
-const AdminUserDetail = lazy(() => import('./admin/AdminUserDetail').then(m => ({ default: m.AdminUserDetail })));
-const AdminCourses = lazy(() => import('./admin/AdminCourses').then(m => ({ default: m.AdminCourses })));
-const AdminEnrollments = lazy(() => import('./admin/AdminEnrollments').then(m => ({ default: m.AdminEnrollments })));
-const AdminProfile = lazy(() => import('./admin/AdminProfile').then(m => ({ default: m.AdminProfile })));
-const AdminAnnouncements = lazy(() => import('./admin/AdminAnnouncements').then(m => ({ default: m.AdminAnnouncements })));
-const AdminPremium = lazy(() => import('./admin/AdminPremium').then(m => ({ default: m.AdminPremium })));
-const AdminAttendance = lazy(() => import('./admin/AdminAttendance').then(m => ({ default: m.AdminAttendance })));
-const AdminParents = lazy(() => import('./admin/AdminParents').then(m => ({ default: m.AdminParents })));
+const PremiumPage = lazy(() => import('./components/PremiumPage'));
 
 class PageErrorBoundary extends React.Component {
     constructor(props) {
@@ -165,10 +149,6 @@ function App() {
     const [selectedLesson, setSelectedLesson] = useState(initialCtx.selectedLesson || null);
     const [courseLessons, setCourseLessons] = useState([]);
 
-    // Admin-specific state
-    const [adminSelectedUserId, setAdminSelectedUserId] = useState(initialCtx.adminSelectedUserId || null);
-    const [adminSelectedUserType, setAdminSelectedUserType] = useState(initialCtx.adminSelectedUserType || null);
-
     useEffect(() => {
         if (typeof window === 'undefined') return;
         try {
@@ -180,14 +160,12 @@ function App() {
                     selectedQuizId,
                     quizResult,
                     selectedLesson,
-                    adminSelectedUserId,
-                    adminSelectedUserType,
                 })
             );
         } catch {
             // Ignore sessionStorage errors
         }
-    }, [selectedCourseId, selectedCourseTitle, selectedQuizId, quizResult, selectedLesson, adminSelectedUserId, adminSelectedUserType]);
+    }, [selectedCourseId, selectedCourseTitle, selectedQuizId, quizResult, selectedLesson]);
 
     const navigateTo = useCallback((page, replace = false) => {
         setCurrentPage(page);
@@ -201,6 +179,17 @@ function App() {
                 }
             }
         }
+    }, []);
+
+    const handleSubscriptionUpdated = useCallback((subscription, entitlements) => {
+        setUserData((prev) => {
+            if (!prev) return prev;
+            return {
+                ...prev,
+                ...(entitlements ? { entitlements } : {}),
+                ...(subscription ? { active_subscription: subscription } : {}),
+            };
+        });
     }, []);
 
     useEffect(() => {
@@ -250,8 +239,6 @@ function App() {
                 setCurrentPage(selectedCourseId ? 'course_detail' : 'courses');
             } else if ((hashPage === 'curriculum_management' || hashPage === 'attendance') && !selectedCourseId) {
                 setCurrentPage('dashboard');
-            } else if (hashPage === 'admin_user_detail' && !adminSelectedUserId) {
-                setCurrentPage('dashboard');
             } else {
                 setCurrentPage(hashPage);
             }
@@ -259,7 +246,7 @@ function App() {
 
         window.addEventListener('popstate', handlePopState);
         return () => window.removeEventListener('popstate', handlePopState);
-    }, [adminSelectedUserId, quizResult, selectedCourseId, selectedLesson, selectedQuizId, userData]);
+    }, [quizResult, selectedCourseId, selectedLesson, selectedQuizId, userData]);
 
     useEffect(() => {
         const handleSessionExpired = () => {
@@ -270,8 +257,6 @@ function App() {
             setSelectedQuizId(null);
             setQuizResult(null);
             setSelectedLesson(null);
-            setAdminSelectedUserId(null);
-            setAdminSelectedUserType(null);
             clearSessionRouteState();
             setCurrentPage('login');
             if (typeof window !== 'undefined' && window.location.hash) {
@@ -349,101 +334,25 @@ function App() {
         setSelectedQuizId(null);
         setQuizResult(null);
         setSelectedLesson(null);
-        setAdminSelectedUserId(null);
-        setAdminSelectedUserType(null);
         setCurrentPage('login');
         if (typeof window !== 'undefined' && window.location.hash) {
             window.history.replaceState(null, '', window.location.pathname + window.location.search);
         }
     };
 
-    const handleAdminNavigate = (page, id, type) => {
-        if (page === 'admin_user_detail' && id) {
-            setAdminSelectedUserId(id);
-            setAdminSelectedUserType(type || 'student');
-        }
-        navigateTo(page);
-    };
-
     if (currentPage === 'login') {
         return <LoginPage onBack={handleLoginSuccess} />;
     }
 
-    const isAdmin = userRole === 'admin';
     const isTeacher = userRole === 'teacher';
     const isStudent = userRole === 'student';
     const isParent = userRole === 'parent';
     const shouldHideHeader = currentPage !== 'dashboard';
 
     const renderPageContent = () => {
-        // ══════════ ADMIN PAGES (strictly gated by isAdmin) ══════════
-        if (isAdmin) {
-            if (currentPage === 'admin_teachers' || currentPage === 'admin_add_teacher') {
-                return (
-                    <AdminTeachers
-                        autoOpenCreate={currentPage === 'admin_add_teacher'}
-                        onBack={() => navigateTo('dashboard')}
-                        onViewDetail={(id, type) => handleAdminNavigate('admin_user_detail', id, type)}
-                    />
-                );
-            }
-            if (currentPage === 'admin_students' || currentPage === 'admin_add_student') {
-                return (
-                    <AdminStudents
-                        autoOpenCreate={currentPage === 'admin_add_student'}
-                        onBack={() => navigateTo('dashboard')}
-                        onViewDetail={(id, type) => handleAdminNavigate('admin_user_detail', id, type)}
-                    />
-                );
-            }
-            if (currentPage === 'admin_user_detail') {
-                return (
-                    <AdminUserDetail
-                        userId={adminSelectedUserId}
-                        userType={adminSelectedUserType}
-                        onBack={() => navigateTo(
-                            adminSelectedUserType === 'teacher' ? 'admin_teachers' :
-                            adminSelectedUserType === 'parent' ? 'admin_parents' :
-                            'admin_students'
-                        )}
-                    />
-                );
-            }
-            if (currentPage === 'admin_courses') {
-                return <AdminCourses onBack={() => navigateTo('dashboard')} />;
-            }
-            if (currentPage === 'admin_enrollments') {
-                return <AdminEnrollments onBack={() => navigateTo('dashboard')} />;
-            }
-            if (currentPage === 'admin_announcements') {
-                return <AdminAnnouncements onBack={() => navigateTo('dashboard')} />;
-            }
-            if (currentPage === 'admin_premium') {
-                return <AdminPremium />;
-            }
-            if (currentPage === 'admin_attendance') {
-                return <AdminAttendance onBack={() => navigateTo('dashboard')} />;
-            }
-            if (currentPage === 'admin_parents') {
-                return (
-                    <AdminParents
-                        onBack={() => navigateTo('dashboard')}
-                        onViewDetail={(id, type) => handleAdminNavigate('admin_user_detail', id, type)}
-                    />
-                );
-            }
-        }
-
         // ══════════ SHARED / ROLE-SPECIFIC PAGES ══════════
         if (currentPage === 'profile') {
-            return isAdmin ? (
-                <AdminProfile
-                    userData={userData}
-                    onBackToDashboard={() => navigateTo('dashboard')}
-                    onLogout={handleLogout}
-                    onUpdateProfile={(newProfile) => setUserData(prev => ({ ...prev, ...newProfile }))}
-                />
-            ) : (
+            return (
                 <ProfilePage
                     userData={userData}
                     onBackToDashboard={() => navigateTo('dashboard')}
@@ -456,19 +365,27 @@ function App() {
             return <NotificationsPage userData={userData} onBack={() => navigateTo('dashboard')} />;
         }
         if (currentPage === 'contact') {
-            return <ContactUsPage onBack={() => navigateTo('dashboard')} userData={userData} />;
+            return (
+                <ContactUsPage
+                    onBack={() => navigateTo('dashboard')}
+                    userData={userData}
+                    onUpgrade={() => navigateTo('premium')}
+                />
+            );
         }
 
-        if (!isAdmin && !isParent) {
+        if (!isParent) {
             if (currentPage === 'community') {
-                return <CommunityPage userData={userData} />;
+                return <CommunityPage userData={userData} onUpgrade={() => navigateTo('premium')} />;
             }
             if (currentPage === 'progress') {
-                return <ProgressPage />;
+                return <ProgressPage userData={userData} onUpgrade={() => navigateTo('premium')} />;
             }
             if (currentPage === 'quizzes') {
                 return (
                     <QuizzesPage
+                        userData={userData}
+                        onUpgrade={() => navigateTo('premium')}
                         onTakeQuiz={(id) => {
                             setSelectedQuizId(id);
                             navigateTo('quiz');
@@ -480,6 +397,8 @@ function App() {
             if (currentPage === 'assignments') {
                 return (
                     <AssignmentsPage
+                        userData={userData}
+                        onUpgrade={() => navigateTo('premium')}
                         onSelectCourse={(id) => {
                             setSelectedCourseId(id);
                             navigateTo('course_detail');
@@ -491,6 +410,8 @@ function App() {
             if (currentPage === 'courses') {
                 return (
                     <MyCoursesPage
+                        userData={userData}
+                        onUpgrade={() => navigateTo('premium')}
                         onBack={() => navigateTo('dashboard')}
                         onSelectCourse={(id) => {
                             setSelectedCourseId(id);
@@ -503,15 +424,31 @@ function App() {
                 );
             }
             if (currentPage === 'classroom') {
-                return <ClassroomPage onBack={() => navigateTo('dashboard')} userRole={userRole} userData={userData} />;
+                return (
+                    <ClassroomPage
+                        onBack={() => navigateTo('dashboard')}
+                        userRole={userRole}
+                        userData={userData}
+                        onUpgrade={() => navigateTo('premium')}
+                    />
+                );
             }
             if (currentPage === 'doubts') {
-                return <DoubtsPage onBack={() => navigateTo('dashboard')} userRole={userRole} userData={userData} />;
+                return (
+                    <DoubtsPage
+                        onBack={() => navigateTo('dashboard')}
+                        userRole={userRole}
+                        userData={userData}
+                        onUpgrade={() => navigateTo('premium')}
+                    />
+                );
             }
             if (currentPage === 'course_detail') {
                 return (
                     <CourseDetailPage
                         courseId={selectedCourseId}
+                        userData={userData}
+                        onUpgrade={() => navigateTo('premium')}
                         onBack={() => navigateTo('dashboard')}
                         onTakeQuiz={(id) => { setSelectedQuizId(id); navigateTo('quiz'); }}
                         onStartLesson={(lesson, allLessons) => {
@@ -592,6 +529,7 @@ function App() {
                 return (
                     <CourseCatalogPage
                         userData={userData}
+                        onUpgrade={() => navigateTo('premium')}
                         onBack={() => navigateTo('dashboard')}
                         onEnrollSuccess={(courseId) => {
                             setSelectedCourseId(courseId);
@@ -601,17 +539,29 @@ function App() {
                 );
             }
             if (currentPage === 'badges') {
-                return <BadgeGallery onNavigate={(page) => navigateTo(page)} />;
+                return (
+                    <BadgeGallery
+                        userData={userData}
+                        onUpgrade={() => navigateTo('premium')}
+                        onNavigate={(page) => navigateTo(page)}
+                    />
+                );
             }
             if (currentPage === 'leaderboard') {
-                return <LeaderboardPage userData={userData} />;
+                return <LeaderboardPage userData={userData} onUpgrade={() => navigateTo('premium')} />;
+            }
+            if (currentPage === 'premium') {
+                return (
+                    <PremiumPage
+                        onContact={() => navigateTo('contact')}
+                        onBrowseCourses={() => navigateTo('course_catalog')}
+                        onSubscriptionUpdated={handleSubscriptionUpdated}
+                    />
+                );
             }
         }
 
         // ══════════ ROLE DASHBOARD FALLBACKS ══════════
-        if (isAdmin) {
-            return <AdminDashboard onNavigate={handleAdminNavigate} />;
-        }
         if (isParent) {
             return <ParentDashboard userData={userData} />;
         }
@@ -645,6 +595,7 @@ function App() {
                 onEnrollCourse={() => navigateTo('course_catalog')}
                 onOpenClassroom={() => navigateTo('classroom')}
                 onOpenBadges={() => navigateTo('badges')}
+                onUpgrade={() => navigateTo('premium')}
             />
         );
     };
@@ -665,17 +616,11 @@ function App() {
                 currentPage={currentPage}
                 userRole={userRole}
                 userData={userData}
-                onOpenAdminTeachers={() => navigateTo('admin_teachers')}
-                onOpenAdminStudents={() => navigateTo('admin_students')}
-                onOpenAdminCourses={() => navigateTo('admin_courses')}
-                onOpenAdminAnnouncements={() => navigateTo('admin_announcements')}
-                onOpenAdminPremium={() => navigateTo('admin_premium')}
-                onOpenAdminAttendance={() => navigateTo('admin_attendance')}
-                onOpenAdminParents={() => navigateTo('admin_parents')}
                 onOpenBadges={() => navigateTo('badges')}
                 onOpenLeaderboard={() => navigateTo('leaderboard')}
                 onOpenParents={() => navigateTo('parents')}
                 onOpenCatalog={() => navigateTo('course_catalog')}
+                onOpenPremium={() => navigateTo('premium')}
                 onOpenProfile={() => navigateTo('profile')}
                 onOpenNotifications={() => navigateTo('notifications')}
             />
@@ -700,7 +645,7 @@ function App() {
                 </PageErrorBoundary>
             </div>
 
-            {currentPage === 'dashboard' && !isAdmin && userData && (
+            {currentPage === 'dashboard' && userData && (
                 <AnnouncementPopup userRole={userRole} userData={userData} />
             )}
         </>

@@ -48,6 +48,11 @@ class AskQbitView(APIView):
         if not query and not image_file:
             return Response({"error": "Query or Image is required"}, status=status.HTTP_400_BAD_REQUEST)
 
+        from apps.payments.entitlements import require_feature_response
+        denied = require_feature_response(request.user, 'ai_tutor_access')
+        if denied is not None:
+            return denied
+
         # User details for personalization
         user = request.user
         role = getattr(user, 'role', 'student').lower()
@@ -138,6 +143,11 @@ class GenerateQuizView(APIView):
         lesson_id = request.data.get("lesson_id")
         topic = request.data.get("topic")
 
+        from apps.payments.entitlements import require_feature_response
+        denied = require_feature_response(request.user, 'ai_tutor_access')
+        if denied is not None:
+            return denied
+
         content = ""
         if lesson_id:
             try:
@@ -187,6 +197,11 @@ class GenerateFlashcardsView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
+        from apps.payments.entitlements import require_feature_response
+        denied = require_feature_response(request.user, 'ai_tutor_access')
+        if denied is not None:
+            return denied
+
         topic = request.data.get("topic")
         if not topic:
              return Response({"error": "Topic is required"}, status=status.HTTP_400_BAD_REQUEST)
@@ -215,6 +230,11 @@ class GenerateStudyPlanView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
+        from apps.payments.entitlements import require_feature_response
+        denied = require_feature_response(request.user, 'ai_tutor_access')
+        if denied is not None:
+            return denied
+
         exam_date = request.data.get("exam_date")
         hours = request.data.get("hours_per_day", 2)
         subject = request.data.get("subject", "")

@@ -157,6 +157,13 @@ class MyBadgesView(ListAPIView):
             student=self.request.user
         ).select_related('badge').order_by('-awarded_at')
 
+    def list(self, request, *args, **kwargs):
+        from apps.payments.entitlements import require_feature_response
+        blocked = require_feature_response(request.user, 'certificate_access')
+        if blocked:
+            return blocked
+        return super().list(request, *args, **kwargs)
+
 
 class LeaderboardView(APIView):
     """
@@ -167,6 +174,11 @@ class LeaderboardView(APIView):
     permission_classes = [IsAuthenticated]
     
     def get(self, request):
+        from apps.payments.entitlements import require_feature_response
+        blocked = require_feature_response(request.user, 'leaderboard_access')
+        if blocked:
+            return blocked
+
         scope = request.query_params.get('scope', 'global')
         timeframe = request.query_params.get('timeframe', 'all_time')
         
@@ -257,6 +269,11 @@ class AwardBadgeView(APIView):
                 {'success': False, 'error': {'message': 'Unknown badge criteria type.'}},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
+        from apps.payments.entitlements import require_feature_response
+        denied = require_feature_response(request.user, 'certificate_access')
+        if denied is not None:
+            return denied
 
         # Pass an empty context so services.py always queries from DB,
         # never trusting client-supplied numeric values.

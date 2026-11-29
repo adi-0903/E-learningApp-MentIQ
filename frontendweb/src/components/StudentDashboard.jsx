@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import './StudentDashboard.css';
 import api from '../api';
-import { extractList } from '../utils/helpers';
+import { extractList, hasFeatureAccess, isUpgradeRequiredError } from '../utils/helpers';
 
 function getTimeGreeting() {
     const hour = new Date().getHours();
@@ -65,7 +65,10 @@ export function StudentDashboard({
     onEnrollCourse,
     onOpenClassroom,
     onOpenBadges,
+    onUpgrade,
 }) {
+    const hasAiAccess = hasFeatureAccess(userData, 'ai_tutor_access');
+    const [aiUpgradeLocked, setAiUpgradeLocked] = useState(false);
     const [dashboardData, setDashboardData] = useState(null);
     const [liveClasses, setLiveClasses] = useState([]);
     const [earnedBadges, setEarnedBadges] = useState([]);
@@ -141,6 +144,10 @@ export function StudentDashboard({
 
     const handleAskQbit = async (e) => {
         e.preventDefault();
+        if (!hasAiAccess || aiUpgradeLocked) {
+            setAiUpgradeLocked(true);
+            return;
+        }
         const q = aiInput.trim();
         if (!q || aiLoading) return;
         setAiLoading(true);
@@ -149,8 +156,12 @@ export function StudentDashboard({
             const answer = res.data?.answer || res.data?.data?.answer || 'I am ready to help with your studies!';
             setAiReply(answer);
             setAiInput('');
-        } catch {
-            setAiReply('Could not reach Qbit right now. Please try again in a moment.');
+        } catch (err) {
+            if (isUpgradeRequiredError(err)) {
+                setAiUpgradeLocked(true);
+            } else {
+                setAiReply('Could not reach Qbit right now. Please try again in a moment.');
+            }
         } finally {
             setAiLoading(false);
         }
@@ -562,26 +573,45 @@ export function StudentDashboard({
                         <div>
                             <strong>AI Learning Assistant</strong>
                             <span className="sd-ai-status">
-                                <span className="sd-online-dot" /> Online
+                                <span className="sd-online-dot" /> {!hasAiAccess || aiUpgradeLocked ? 'Pro Plan' : 'Online'}
                             </span>
                         </div>
                     </div>
 
-                    <div className="sd-ai-bubble">
-                        {aiReply || `Hey ${firstName}! 👋 How can I help you today? Ask me about your courses, topics, or study plan!`}
-                    </div>
+                    {!hasAiAccess || aiUpgradeLocked ? (
+                        <>
+                            <div className="sd-ai-bubble">
+                                AI Tutor is locked on your current plan. Upgrade to Pro or Ultimate for 24/7 Qbit assistance.
+                            </div>
+                            <button
+                                type="button"
+                                className="sd-promo-btn"
+                                onClick={() => onUpgrade?.()}
+                                style={{ width: '100%', justifyContent: 'center' }}
+                            >
+                                <span>Upgrade to Unlock AI</span>
+                                <ArrowRight size={14} />
+                            </button>
+                        </>
+                    ) : (
+                        <>
+                            <div className="sd-ai-bubble">
+                                {aiReply || `Hey ${firstName}! 👋 How can I help you today? Ask me about your courses, topics, or study plan!`}
+                            </div>
 
-                    <form className="sd-ai-input-row" onSubmit={handleAskQbit}>
-                        <input
-                            type="text"
-                            placeholder="Ask me something..."
-                            value={aiInput}
-                            onChange={(e) => setAiInput(e.target.value)}
-                        />
-                        <button type="submit" aria-label="Send to Qbit" disabled={aiLoading}>
-                            <Send size={14} />
-                        </button>
-                    </form>
+                            <form className="sd-ai-input-row" onSubmit={handleAskQbit}>
+                                <input
+                                    type="text"
+                                    placeholder="Ask me something..."
+                                    value={aiInput}
+                                    onChange={(e) => setAiInput(e.target.value)}
+                                />
+                                <button type="submit" aria-label="Send to Qbit" disabled={aiLoading}>
+                                    <Send size={14} />
+                                </button>
+                            </form>
+                        </>
+                    )}
                 </div>
             </section>
         </div>

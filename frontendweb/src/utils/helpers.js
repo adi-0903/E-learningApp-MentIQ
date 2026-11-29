@@ -141,3 +141,47 @@ export function paginateClientList(items = [], page = 1, pageSize = 20) {
         hasPrevious: currentPage > 1,
     };
 }
+
+/**
+ * Check whether the current user has access to a plan-gated feature.
+ */
+export function hasFeatureAccess(userData, featureKey) {
+    if (userData?.role && userData.role.toLowerCase() !== 'student') return true;
+    if (!userData?.entitlements) return true;
+    return Boolean(userData.entitlements[featureKey]);
+}
+
+/**
+ * True when the logged-in user is on the Free student plan (5 courses, no paid features).
+ */
+export function isFreeStudentPlan(userData) {
+    if (userData?.role && userData.role.toLowerCase() !== 'student') return false;
+    return Boolean(userData?.entitlements?.is_free_tier);
+}
+
+/**
+ * Return human-readable active plan name (e.g. 'Free Plan', 'MentiQ Starter', 'MentiQ Pro', 'MentiQ Ultimate').
+ */
+export function getPlanName(userData) {
+    return userData?.entitlements?.plan_name || 'Free Plan';
+}
+
+/**
+ * Return normalized plan tier ('free' | 'starter' | 'pro' | 'ultimate').
+ */
+export function getPlanTier(userData) {
+    return userData?.entitlements?.tier || 'free';
+}
+
+/**
+ * Detect whether an Axios 403 error indicates a Free-tier plan limit or locked feature.
+ */
+export function isUpgradeRequiredError(err) {
+    const data = err?.response?.data;
+    return err?.response?.status === 403 && Boolean(
+        data?.upgrade_required ||
+        data?.code === 'premium_required' ||
+        data?.code === 'course_limit_reached'
+    );
+}
+

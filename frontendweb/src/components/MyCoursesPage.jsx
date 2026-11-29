@@ -17,7 +17,8 @@ import {
 } from 'lucide-react';
 import './MyCoursesPage.css';
 import api from '../api';
-import { extractList, extractApiError } from '../utils/helpers';
+import { extractList, extractApiError, isUpgradeRequiredError, getPlanName } from '../utils/helpers';
+import { UpgradeLockCard } from './UpgradeLockCard';
 
 const getCourseThumbnail = (course) => {
     if (course?.cover_image_url || course?.cover_image || course?.thumbnail) {
@@ -42,9 +43,13 @@ const parseHours = (durationStr) => {
     return match ? parseFloat(match[1]) : 0;
 };
 
-export function MyCoursesPage({ onSelectCourse, userRole, onBrowseCourses, onOpenRewards }) {
+export function MyCoursesPage({ onSelectCourse, userRole, onBrowseCourses, onOpenRewards, userData, onUpgrade }) {
     const isTeacher = userRole === 'teacher';
+    const maxFreeCourses = !isTeacher && userData?.entitlements ? Number(userData.entitlements.max_courses ?? -1) : -1;
+    const isCappedPlan = maxFreeCourses > 0;
+    const planName = getPlanName(userData);
     const [courses, setCourses] = useState([]);
+    const [limitLocked, setLimitLocked] = useState(false);
     const [wishlistIds, setWishlistIds] = useState(() => {
         try {
             const raw = localStorage.getItem('mentiq_wishlist');
@@ -186,8 +191,12 @@ export function MyCoursesPage({ onSelectCourse, userRole, onBrowseCourses, onOpe
             setWishlistIds(nextWishlist);
             localStorage.setItem('mentiq_wishlist', JSON.stringify(nextWishlist));
             fetchCourses();
-        } catch {
-            onBrowseCourses?.();
+        } catch (err) {
+            if (isUpgradeRequiredError(err)) {
+                setLimitLocked(true);
+            } else {
+                onBrowseCourses?.();
+            }
         }
     };
 
@@ -285,6 +294,17 @@ export function MyCoursesPage({ onSelectCourse, userRole, onBrowseCourses, onOpe
                 <div className="mc-error-banner">{errorMsg}</div>
             )}
 
+            {((isCappedPlan && normalizedCourses.length >= maxFreeCourses) || limitLocked) && (
+                <UpgradeLockCard
+                    compact
+                    title={`${planName} Course Limit Reached (${normalizedCourses.length} / ${maxFreeCourses > 0 ? maxFreeCourses : 5} Courses)`}
+                    description={`Your ${planName} allows up to ${maxFreeCourses > 0 ? maxFreeCourses : 5} courses. Upgrade to MentiQ Pro or Ultimate for unlimited courses.`}
+                    requiredPlan="Pro or Ultimate"
+                    ctaLabel="Upgrade Plan"
+                    onUpgrade={onUpgrade}
+                />
+            )}
+
             {/* KPI + Keep Going Promo Row */}
             <div className="mc-stats-row">
                 <div className="mc-stat-card">
@@ -292,8 +312,10 @@ export function MyCoursesPage({ onSelectCourse, userRole, onBrowseCourses, onOpe
                         <Play size={18} fill="currentColor" />
                     </div>
                     <div>
-                        <div className="mc-stat-val">{normalizedCourses.length}</div>
-                        <div className="mc-stat-label">Enrolled Courses</div>
+                        <div className="mc-stat-val">
+                            {isCappedPlan ? `${normalizedCourses.length} / ${maxFreeCourses}` : normalizedCourses.length}
+                        </div>
+                        <div className="mc-stat-label">{isCappedPlan ? `${planName} Limit` : 'Enrolled Courses'}</div>
                     </div>
                 </div>
 

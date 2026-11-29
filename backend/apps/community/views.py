@@ -4,6 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.payments.entitlements import require_feature_response
 from .models import (
     CommunityPost,
     CommunityPostLike,
@@ -42,6 +43,9 @@ class CommunityPostListCreateView(generics.ListCreateAPIView):
         return qs.order_by('-created_at')
 
     def list(self, request, *args, **kwargs):
+        blocked = require_feature_response(request.user, 'community_access')
+        if blocked:
+            return blocked
         posts = list(self.get_queryset()[:50])
         post_ids = [p.id for p in posts]
         liked_ids = set(
@@ -56,6 +60,9 @@ class CommunityPostListCreateView(generics.ListCreateAPIView):
         return Response({'success': True, 'data': serializer.data})
 
     def create(self, request, *args, **kwargs):
+        blocked = require_feature_response(request.user, 'community_access')
+        if blocked:
+            return blocked
         content = (request.data.get('content') or '').strip()
         if not content:
             return Response(
@@ -85,6 +92,9 @@ class CommunityPostLikeToggleView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, post_id):
+        blocked = require_feature_response(request.user, 'community_access')
+        if blocked:
+            return blocked
         post = CommunityPost.objects.filter(id=post_id).first()
         if not post:
             return Response({'success': False, 'error': {'message': 'Post not found.'}}, status=status.HTTP_404_NOT_FOUND)
@@ -103,6 +113,9 @@ class CommunityPostReplyCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, post_id):
+        blocked = require_feature_response(request.user, 'community_access')
+        if blocked:
+            return blocked
         post = CommunityPost.objects.filter(id=post_id).first()
         if not post:
             return Response({'success': False, 'error': {'message': 'Post not found.'}}, status=status.HTTP_404_NOT_FOUND)
@@ -126,6 +139,9 @@ class StudyGroupListCreateView(generics.ListCreateAPIView):
         return StudyGroup.objects.annotate(member_count=Count('memberships', distinct=True)).order_by('name')
 
     def list(self, request, *args, **kwargs):
+        blocked = require_feature_response(request.user, 'community_access')
+        if blocked:
+            return blocked
         groups = list(self.get_queryset())
         group_ids = [g.id for g in groups]
         joined_ids = set(
@@ -140,6 +156,9 @@ class StudyGroupListCreateView(generics.ListCreateAPIView):
         return Response({'success': True, 'data': serializer.data})
 
     def create(self, request, *args, **kwargs):
+        blocked = require_feature_response(request.user, 'community_access')
+        if blocked:
+            return blocked
         name = (request.data.get('name') or '').strip()
         topic = (request.data.get('topic') or '').strip()
         if not name:
@@ -165,6 +184,9 @@ class StudyGroupJoinToggleView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, group_id):
+        blocked = require_feature_response(request.user, 'community_access')
+        if blocked:
+            return blocked
         group = StudyGroup.objects.filter(id=group_id).first()
         if not group:
             return Response({'success': False, 'error': {'message': 'Study group not found.'}}, status=status.HTTP_404_NOT_FOUND)

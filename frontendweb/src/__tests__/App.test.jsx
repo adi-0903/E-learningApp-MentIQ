@@ -36,15 +36,9 @@ vi.mock('../components/LessonViewPage', () => ({
 vi.mock('../components/QuizResultPage', () => ({
     QuizResultPage: ({ result }) => <div data-testid="quiz-result" data-score={result?.percentage} />,
 }));
-vi.mock('../admin/AdminDashboard', () => ({
-    AdminDashboard: () => <div data-testid="admin-dashboard">Admin Dashboard</div>,
-}));
-vi.mock('../admin/AdminTeachers', () => ({
-    AdminTeachers: ({ autoOpenCreate }) => (
-        <div data-testid="admin-teachers" data-auto-open={String(Boolean(autoOpenCreate))}>
-            Admin Teachers
-        </div>
-    ),
+vi.mock('../components/PremiumPage', () => ({
+    PremiumPage: () => <div data-testid="premium-page">Premium Page</div>,
+    default: () => <div data-testid="premium-page">Premium Page</div>,
 }));
 
 import App from '../App';
@@ -63,9 +57,9 @@ describe('App routing, role guards, and session expiration', () => {
         expect(screen.queryByTestId('onboarding-screen')).not.toBeInTheDocument();
     });
 
-    it('blocks non-admin user from restoring #/admin_teachers hash and falls back to StudentDashboard', async () => {
+    it('falls back to StudentDashboard when restoring an unknown hash route', async () => {
         localStorage.setItem('accessToken', 'student-token');
-        window.location.hash = '#/admin_teachers';
+        window.location.hash = '#/unknown_route';
         apiMocks.get.mockResolvedValue({
             data: { data: { user: { id: '1', name: 'Riya', role: 'student' } } },
         });
@@ -75,20 +69,18 @@ describe('App routing, role guards, and session expiration', () => {
         await waitFor(() => {
             expect(screen.getByTestId('student-dashboard')).toBeInTheDocument();
         });
-        expect(screen.queryByTestId('admin-teachers')).not.toBeInTheDocument();
     });
 
-    it('allows admin to restore #/admin_add_teacher and passes autoOpenCreate=true', async () => {
-        localStorage.setItem('accessToken', 'admin-token');
-        window.location.hash = '#/admin_add_teacher';
+    it('restores #/premium route for student users', async () => {
+        localStorage.setItem('accessToken', 'student-token');
+        window.location.hash = '#/premium';
         apiMocks.get.mockResolvedValue({
-            data: { data: { user: { id: '2', name: 'Admin', role: 'admin' } } },
+            data: { data: { user: { id: '1', name: 'Riya', role: 'student' } } },
         });
 
         render(<App />);
 
-        const el = await screen.findByTestId('admin-teachers');
-        expect(el).toHaveAttribute('data-auto-open', 'true');
+        expect(await screen.findByTestId('premium-page')).toBeInTheDocument();
     });
 
     it('redirects to LoginPage and clears hash on auth:session_expired event', async () => {

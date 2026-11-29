@@ -16,7 +16,8 @@ import {
 } from 'lucide-react';
 import './AssignmentsPage.css';
 import { assignmentAPI, studentAnalyticsAPI } from '../api';
-import { extractList, extractApiError } from '../utils/helpers';
+import { extractList, extractApiError, hasFeatureAccess, isUpgradeRequiredError } from '../utils/helpers';
+import { UpgradeLockCard } from './UpgradeLockCard';
 
 const getVisualTheme = (title = '', index = 0) => {
     const t = title.toLowerCase();
@@ -60,11 +61,13 @@ const formatDueInfo = (iso, isCompleted) => {
     };
 };
 
-export function AssignmentsPage({ onSelectCourse, onBrowseCourses }) {
+export function AssignmentsPage({ onSelectCourse, onBrowseCourses, userData, onUpgrade }) {
+    const hasAccess = hasFeatureAccess(userData, 'assignments_access');
     const [rawAssignments, setRawAssignments] = useState([]);
     const [overallProgress, setOverallProgress] = useState(0);
     const [isLoading, setIsLoading] = useState(true);
     const [errorMsg, setErrorMsg] = useState('');
+    const [upgradeLocked, setUpgradeLocked] = useState(false);
     const [filter, setFilter] = useState('all');
 
     const [activeAssignment, setActiveAssignment] = useState(null);
@@ -73,8 +76,15 @@ export function AssignmentsPage({ onSelectCourse, onBrowseCourses }) {
     const [isSubmitting, setIsSubmitting] = useState(false);
 
     const loadAssignments = useCallback(async () => {
+        if (!hasAccess) {
+            setUpgradeLocked(true);
+            setRawAssignments([]);
+            setIsLoading(false);
+            return;
+        }
         setIsLoading(true);
         setErrorMsg('');
+        setUpgradeLocked(false);
         try {
             const [asgRes, dashRes] = await Promise.all([
                 assignmentAPI.list(),
@@ -88,12 +98,16 @@ export function AssignmentsPage({ onSelectCourse, onBrowseCourses }) {
             }
         } catch (err) {
             console.error('Error loading assignments:', err);
-            setErrorMsg(extractApiError(err, 'Failed to load assignments.'));
+            if (isUpgradeRequiredError(err)) {
+                setUpgradeLocked(true);
+            } else {
+                setErrorMsg(extractApiError(err, 'Failed to load assignments.'));
+            }
             setRawAssignments([]);
         } finally {
             setIsLoading(false);
         }
-    }, []);
+    }, [hasAccess]);
 
     useEffect(() => {
         loadAssignments();
@@ -167,6 +181,28 @@ export function AssignmentsPage({ onSelectCourse, onBrowseCourses }) {
     const ringRadius = 25;
     const ringCircumference = 2 * Math.PI * ringRadius;
     const ringOffset = ringCircumference - (computedProgress / 100) * ringCircumference;
+
+    if (!hasAccess || upgradeLocked) {
+        return (
+            <div className="asg-page fade-in">
+                <div className="asg-header-row">
+                    <div>
+                        <h1 className="asg-title">Assignments</h1>
+                        <p className="asg-subtitle">Complete your assignments and track progress</p>
+                    </div>
+                </div>
+
+                <UpgradeLockCard
+                    title="Assignments Require a Paid Plan"
+                    description="Your Free plan includes up to 5 courses only. Assignments, graded submissions, and mentor feedback unlock with Starter, Pro, or Ultimate."
+                    requiredPlan="Starter, Pro, or Ultimate"
+                    onUpgrade={onUpgrade}
+                    onSecondaryAction={onBrowseCourses}
+                    secondaryLabel={onBrowseCourses ? 'Browse Free Courses' : undefined}
+                />
+            </div>
+        );
+    }
 
     return (
         <div className="asg-page fade-in">

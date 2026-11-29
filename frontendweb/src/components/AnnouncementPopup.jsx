@@ -194,7 +194,7 @@ export function AnnouncementPopup({ userRole, userData }) {
                     {current.created_by_admin && !isPersonal && (
                         <div className="ann-popup-admin-badge">
                             <Shield size={12} />
-                            <span>Admin Announcement</span>
+                            <span>Platform Announcement</span>
                         </div>
                     )}
 
@@ -203,7 +203,7 @@ export function AnnouncementPopup({ userRole, userData }) {
 
                     <div className="ann-popup-meta">
                         <span className="ann-popup-author">
-                            By {current.teacher_name || 'Admin'}
+                            By {current.teacher_name || 'MentiQ Team'}
                         </span>
                         <span className="ann-popup-date">
                             {new Date(current.created_at).toLocaleDateString('en-IN', {

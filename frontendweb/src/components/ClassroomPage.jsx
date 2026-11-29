@@ -20,7 +20,8 @@ import {
 } from 'lucide-react';
 import './ClassroomPage.css';
 import api, { API_URL } from '../api';
-import { extractApiError, extractList, isSafeHttpUrl, toSafeUrl } from '../utils/helpers';
+import { extractApiError, extractList, isSafeHttpUrl, toSafeUrl, hasFeatureAccess, isUpgradeRequiredError, getPlanName } from '../utils/helpers';
+import { UpgradeLockCard } from './UpgradeLockCard';
 
 const CATEGORIES = [
     { id: 'programming', title: 'Programming & Development', subtitle: 'Python, Java, C++', theme: 'blue', icon: Code2 },
@@ -63,7 +64,10 @@ const formatScheduleLine = (iso) => {
     return `${dayLabel} • ${timeLabel}`;
 };
 
-export function ClassroomPage({ userRole }) {
+export function ClassroomPage({ userRole, userData, onUpgrade }) {
+    const hasLiveAccess = userRole === 'teacher' || hasFeatureAccess(userData, 'live_classes_access');
+    const planName = getPlanName(userData);
+    const [liveUpgradeLocked, setLiveUpgradeLocked] = useState(false);
     const [liveClasses, setLiveClasses] = useState([]);
     const [studentStats, setStudentStats] = useState(null);
     const [isLoading, setIsLoading] = useState(true);
@@ -161,7 +165,12 @@ export function ClassroomPage({ userRole }) {
     };
 
     const handleActionClass = async (liveClassObj) => {
+        if (userRole !== 'teacher' && !hasLiveAccess) {
+            setLiveUpgradeLocked(true);
+            return;
+        }
         setJoiningId(liveClassObj.id);
+        setLiveUpgradeLocked(false);
         try {
             const isTeacherStarting = userRole === 'teacher' && liveClassObj.status === 'scheduled';
             const endpoint = isTeacherStarting
@@ -188,7 +197,11 @@ export function ClassroomPage({ userRole }) {
             }
         } catch (err) {
             console.error('Error connecting to live class:', err);
-            setStatusBanner({ type: 'error', text: extractApiError(err, 'Failed to connect to class.') });
+            if (isUpgradeRequiredError(err)) {
+                setLiveUpgradeLocked(true);
+            } else {
+                setStatusBanner({ type: 'error', text: extractApiError(err, 'Failed to connect to class.') });
+            }
         } finally {
             setJoiningId(null);
         }
@@ -484,6 +497,17 @@ export function ClassroomPage({ userRole }) {
                     <span>{statusBanner.text}</span>
                     <button onClick={() => setStatusBanner({ type: '', text: '' })}>✕</button>
                 </div>
+            )}
+
+            {userRole !== 'teacher' && (!hasLiveAccess || liveUpgradeLocked) && (
+                <UpgradeLockCard
+                    compact
+                    title="Interactive Live Classes Require Pro or Ultimate"
+                    description={`Your current plan (${planName}) does not include live classes. Upgrade to MentiQ Pro or Ultimate to join live interactive classrooms.`}
+                    requiredPlan="Pro or Ultimate"
+                    ctaLabel="Upgrade to Pro"
+                    onUpgrade={onUpgrade}
+                />
             )}
 
             {/* Top Row: Hero Banner + Upcoming Live Classes */}

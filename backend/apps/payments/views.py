@@ -15,8 +15,13 @@ from apps.courses.models import Course
 from apps.enrollments.models import Enrollment
 from apps.progress.models import CourseProgress
 
-from .models import Payment, StudentSubscription
-from .serializers import CreateCheckoutSerializer, PaymentSerializer, StudentSubscriptionSerializer
+from .models import Payment, PremiumPlan, StudentSubscription, ensure_default_premium_plans
+from .serializers import (
+    CreateCheckoutSerializer,
+    PaymentSerializer,
+    PremiumPlanSerializer,
+    StudentSubscriptionSerializer,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,8 +57,13 @@ class CreateCheckoutView(APIView):
                 'data': {'enrolled': True},
             })
 
-        # Free course — enroll directly
+        # Free course — enroll directly (respecting course limit)
         if course.is_free or course.price == 0:
+            from .entitlements import check_course_enrollment_limit
+            limit_resp = check_course_enrollment_limit(request.user, course_id=course.id)
+            if limit_resp is not None:
+                return limit_resp
+
             enrollment, created = Enrollment.objects.get_or_create(
                 student=request.user, course=course,
                 defaults={'is_active': True},
@@ -266,24 +276,21 @@ class StudentPremiumPlanListView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        from apps.admin_panel.models import PremiumPlan, ensure_default_premium_plans
-        from apps.admin_panel.serializers import AdminPremiumPlanSerializer
+        from .entitlements import get_active_subscription, get_user_entitlements
 
-        if not PremiumPlan.objects.exists():
+        target_tiers = ('starter', 'pro', 'ultimate')
+        if PremiumPlan.objects.filter(tier__in=target_tiers, is_active=True).count() < 3:
             ensure_default_premium_plans()
 
-        plans = PremiumPlan.objects.filter(is_active=True).order_by('quarterly_price')
-        active_sub = (
-            StudentSubscription.objects.filter(student=request.user, is_active=True)
-            .select_related('plan')
-            .first()
-        )
+        plans = PremiumPlan.objects.filter(tier__in=target_tiers, is_active=True).order_by('quarterly_price')
+        active_sub = get_active_subscription(request.user)
         return Response({
             'success': True,
             'count': plans.count(),
             'active_plan_id': str(active_sub.plan_id) if active_sub else None,
             'active_subscription': StudentSubscriptionSerializer(active_sub).data if active_sub else None,
-            'data': AdminPremiumPlanSerializer(plans, many=True).data,
+            'entitlements': get_user_entitlements(request.user),
+            'data': PremiumPlanSerializer(plans, many=True).data,
         })
 
 
@@ -297,7 +304,7 @@ class StudentPremiumPlanSubscribeView(APIView):
     def post(self, request, plan_id):
         from datetime import timedelta
         from django.utils import timezone
-        from apps.admin_panel.models import PremiumPlan
+        from .entitlements import get_user_entitlements
 
         try:
             plan = PremiumPlan.objects.get(id=plan_id, is_active=True)
@@ -330,4 +337,5 @@ class StudentPremiumPlanSubscribeView(APIView):
             'message': f'Welcome to {plan.name} ({billing_cycle.title()})!',
             'active_plan_id': str(plan.id),
             'active_subscription': StudentSubscriptionSerializer(subscription).data,
+            'entitlements': get_user_entitlements(request.user),
         }, status=status.HTTP_200_OK)

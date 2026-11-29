@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { ArrowRight, Sparkles, Award } from 'lucide-react';
 import api, { badgeAPI } from '../api';
-import { extractList, toSafeUrl } from '../utils/helpers';
+import { extractList, toSafeUrl, hasFeatureAccess, isUpgradeRequiredError } from '../utils/helpers';
+import { UpgradeLockCard } from './UpgradeLockCard';
 import './BadgeGallery.css';
 
 const formatIssuedDate = (iso) => {
@@ -61,14 +62,23 @@ function GoldMedalSeal({ variant = 'ml' }) {
     );
 }
 
-const BadgeGallery = ({ onNavigate }) => {
+const BadgeGallery = ({ onNavigate, userData, onUpgrade }) => {
+    const hasAccess = hasFeatureAccess(userData, 'certificate_access');
     const [certificates, setCertificates] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
+    const [upgradeLocked, setUpgradeLocked] = useState(false);
 
     const fetchCertificates = async () => {
+        if (!hasAccess) {
+            setUpgradeLocked(true);
+            setCertificates([]);
+            setLoading(false);
+            return;
+        }
         try {
             setLoading(true);
+            setUpgradeLocked(false);
             const [earnedRes, coursesRes] = await Promise.all([
                 badgeAPI.getMyBadges(),
                 api.get('students/courses/').catch(() => null),
@@ -109,7 +119,11 @@ const BadgeGallery = ({ onNavigate }) => {
             setError(null);
         } catch (err) {
             console.error('Error fetching certificates:', err);
-            setError('Failed to load certificates.');
+            if (isUpgradeRequiredError(err)) {
+                setUpgradeLocked(true);
+            } else {
+                setError('Failed to load certificates.');
+            }
             setCertificates([]);
         } finally {
             setLoading(false);
@@ -118,7 +132,7 @@ const BadgeGallery = ({ onNavigate }) => {
 
     useEffect(() => {
         fetchCertificates();
-    }, []);
+    }, [hasAccess]);
 
     const handleDownload = (cert) => {
         if (cert.certificateUrl) {
@@ -127,6 +141,26 @@ const BadgeGallery = ({ onNavigate }) => {
         }
         onNavigate?.('courses');
     };
+
+    if (!hasAccess || upgradeLocked) {
+        return (
+            <div className="cert-page fade-in">
+                <div className="cert-header">
+                    <h1 className="cert-title">Certificates</h1>
+                    <p className="cert-subtitle">Your achievements and certificates</p>
+                </div>
+
+                <UpgradeLockCard
+                    title="Certificates & Badges Locked on Free Plan"
+                    description="Your Free plan includes up to 5 courses only. Verified course certificates and achievement medals unlock with Starter, Pro, or Ultimate."
+                    requiredPlan="Starter, Pro, or Ultimate"
+                    onUpgrade={() => (onUpgrade ? onUpgrade() : onNavigate?.('premium'))}
+                    secondaryLabel="Explore Courses"
+                    onSecondaryAction={() => onNavigate?.('course_catalog')}
+                />
+            </div>
+        );
+    }
 
     return (
         <div className="cert-page fade-in">

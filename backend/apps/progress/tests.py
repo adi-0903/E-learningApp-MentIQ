@@ -72,8 +72,31 @@ class LeaderboardViewTests(TestCase):
                     is_claimed=True,
                 )
 
-        # Authenticate as first student
+        from apps.payments.models import PremiumPlan, StudentSubscription, ensure_default_premium_plans
+        ensure_default_premium_plans()
+        StudentSubscription.objects.create(
+            student=self.students[0],
+            plan=PremiumPlan.objects.get(tier='starter'),
+            is_active=True,
+        )
+        self.teacher = User.objects.create_user(
+            email='lb_teacher@mentiq.com',
+            password='password123',
+            name='LB Teacher',
+            role='teacher',
+        )
+
+        # Authenticate as first student (Starter plan)
         self.client.force_authenticate(user=self.students[0])
+
+    def test_free_student_blocked_from_leaderboard_and_my_badges(self):
+        self.client.force_authenticate(user=self.students[1])
+        lb_resp = self.client.get(self.url)
+        self.assertEqual(lb_resp.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(lb_resp.data['feature'], 'leaderboard_access')
+        badge_resp = self.client.get('/api/v1/progress/my-badges/')
+        self.assertEqual(badge_resp.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(badge_resp.data['feature'], 'certificate_access')
 
     def test_leaderboard_data_correctness(self):
         """Verify leaderboard returns top students ordered by rare badges and total badges."""
@@ -97,6 +120,7 @@ class LeaderboardViewTests(TestCase):
 
     def test_leaderboard_query_count_optimized(self):
         """Verify that fetching leaderboard executes exactly 2 queries regardless of row count (no N+1)."""
+        self.client.force_authenticate(user=self.teacher)
         with CaptureQueriesContext(connection) as ctx:
             response = self.client.get(self.url)
 
@@ -526,6 +550,13 @@ class LeaderboardTimeframeTests(TestCase):
         from django.utils import timezone
 
         student = User.objects.create_user(email='lb_tf@mentiq.com', password='Password123!', name='TF', role='student')
+        from apps.payments.models import PremiumPlan, StudentSubscription, ensure_default_premium_plans
+        ensure_default_premium_plans()
+        StudentSubscription.objects.create(
+            student=student,
+            plan=PremiumPlan.objects.get(tier='starter'),
+            is_active=True,
+        )
         badge = AchievementBadge.objects.create(
             name='Weekly Star',
             description='Earned this week',

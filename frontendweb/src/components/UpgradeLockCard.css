@@ -1,0 +1,181 @@
+.upgrade-lock-card {
+    position: relative;
+    overflow: hidden;
+    background: linear-gradient(155deg, rgba(20, 20, 44, 0.92), rgba(11, 13, 30, 0.96));
+    border: 1px solid rgba(139, 92, 246, 0.35);
+    border-radius: 20px;
+    padding: 2rem;
+    color: #f8fafc;
+    box-shadow: 0 24px 60px rgba(3, 6, 23, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    max-width: 680px;
+    margin: 1.5rem auto;
+}
+
+.upgrade-lock-card.is-compact {
+    padding: 1.25rem 1.4rem;
+    margin: 0.75rem 0;
+    max-width: none;
+    border-radius: 16px;
+}
+
+.upgrade-lock-glow {
+    position: absolute;
+    top: -80px;
+    right: -60px;
+    width: 240px;
+    height: 240px;
+    background: radial-gradient(circle, rgba(139, 92, 246, 0.28), rgba(56, 189, 248, 0.08) 55%, transparent 72%);
+    pointer-events: none;
+}
+
+.upgrade-lock-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 1rem;
+    position: relative;
+    z-index: 1;
+}
+
+.upgrade-lock-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.38rem 0.85rem;
+    border-radius: 999px;
+    background: rgba(139, 92, 246, 0.16);
+    border: 1px solid rgba(139, 92, 246, 0.38);
+    color: #ddd6fe;
+    font-size: 0.78rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+.upgrade-lock-icon-wrap {
+    width: 48px;
+    height: 48px;
+    border-radius: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(135deg, rgba(139, 92, 246, 0.25), rgba(56, 189, 248, 0.2));
+    border: 1px solid rgba(196, 181, 253, 0.3);
+    color: #fbbf24;
+    flex-shrink: 0;
+}
+
+.upgrade-lock-card.is-compact .upgrade-lock-icon-wrap {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+}
+
+.upgrade-lock-body {
+    position: relative;
+    z-index: 1;
+}
+
+.upgrade-lock-title {
+    margin: 0 0 0.5rem;
+    font-size: 1.45rem;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.upgrade-lock-card.is-compact .upgrade-lock-title {
+    font-size: 1.1rem;
+}
+
+.upgrade-lock-desc {
+    margin: 0;
+    font-size: 0.95rem;
+    line-height: 1.55;
+    color: #cbd5e1;
+}
+
+.upgrade-lock-card.is-compact .upgrade-lock-desc {
+    font-size: 0.875rem;
+}
+
+.upgrade-lock-benefits {
+    list-style: none;
+    margin: 1.25rem 0 0;
+    padding: 1rem;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    display: grid;
+    gap: 0.65rem;
+}
+
+.upgrade-lock-benefits li {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.6rem;
+    font-size: 0.9rem;
+    color: #e2e8f0;
+}
+
+.upgrade-lock-benefits li svg {
+    color: #34d399;
+    margin-top: 2px;
+    flex-shrink: 0;
+}
+
+.upgrade-lock-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.85rem;
+    margin-top: 1.4rem;
+    position: relative;
+    z-index: 1;
+}
+
+.upgrade-lock-card.is-compact .upgrade-lock-actions {
+    margin-top: 1rem;
+}
+
+.upgrade-lock-cta {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.78rem 1.35rem;
+    border: none;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #7c3aed, #2563eb);
+    color: #ffffff;
+    font-weight: 600;
+    font-size: 0.94rem;
+    cursor: pointer;
+    box-shadow: 0 10px 26px rgba(124, 58, 237, 0.38);
+    transition: transform 0.18s ease, box-shadow 0.18s ease, opacity 0.18s ease;
+}
+
+.upgrade-lock-cta:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 14px 32px rgba(124, 58, 237, 0.5);
+}
+
+.upgrade-lock-cta:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.upgrade-lock-secondary {
+    padding: 0.75rem 1.15rem;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.04);
+    color: #e2e8f0;
+    font-weight: 500;
+    font-size: 0.9rem;
+    cursor: pointer;
+    transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.upgrade-lock-secondary:hover {
+    background: rgba(255, 255, 255, 0.09);
+    border-color: rgba(255, 255, 255, 0.28);
+}

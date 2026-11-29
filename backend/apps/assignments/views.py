@@ -34,6 +34,12 @@ class AssignmentListCreateView(generics.ListCreateAPIView):
         return base_qs.filter(course_id__in=enrolled_course_ids, is_published=True)
 
     def list(self, request, *args, **kwargs):
+        if getattr(request.user, 'role', 'student') == 'student':
+            from apps.payments.entitlements import require_feature_response
+            denied = require_feature_response(request.user, 'assignments_access')
+            if denied is not None:
+                return denied
+
         assignments = list(self.get_queryset())
         assignment_ids = [a.id for a in assignments]
         submissions = (
@@ -80,6 +86,12 @@ class AssignmentSubmitView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, pk):
+        if getattr(request.user, 'role', 'student') == 'student':
+            from apps.payments.entitlements import require_feature_response
+            denied = require_feature_response(request.user, 'assignments_access')
+            if denied is not None:
+                return denied
+
         assignment = get_object_or_404(Assignment.objects.select_related('course'), id=pk, is_published=True)
         user = request.user
 

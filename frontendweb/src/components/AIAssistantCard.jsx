@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import './AIAssistantCard.css';
 import api from '../api';
+import { isUpgradeRequiredError, extractApiError } from '../utils/helpers';
 
 export function AIAssistantCard({ userRole }) {
     const isTeacher = userRole === 'teacher';
@@ -83,8 +84,11 @@ export function AIAssistantCard({ userRole }) {
             } else {
                 setMessages(prev => [...prev, { role: 'ai', text: 'Error: Could not get response.' }]);
             }
-        } catch (_error) {
-            setMessages(prev => [...prev, { role: 'ai', text: 'Sorry, I am having trouble connecting to the server.' }]);
+        } catch (error) {
+            const msg = isUpgradeRequiredError(error)
+                ? extractApiError(error, 'Upgrade to Pro or Ultimate to use Qbit AI.')
+                : 'Sorry, I am having trouble connecting to the server.';
+            setMessages(prev => [...prev, { role: 'ai', text: msg }]);
         } finally {
             setIsLoading(false);
         }

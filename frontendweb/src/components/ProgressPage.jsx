@@ -2,19 +2,29 @@ import React, { useState, useEffect } from 'react';
 import { ChevronDown } from 'lucide-react';
 import './ProgressPage.css';
 import { studentAnalyticsAPI } from '../api';
-import { extractApiError } from '../utils/helpers';
+import { extractApiError, hasFeatureAccess, isUpgradeRequiredError } from '../utils/helpers';
+import { UpgradeLockCard } from './UpgradeLockCard';
 
-export function ProgressPage() {
+export function ProgressPage({ userData, onUpgrade }) {
+    const hasAccess = hasFeatureAccess(userData, 'analytics_access');
     const [timeframe, setTimeframe] = useState('6m');
     const [analytics, setAnalytics] = useState(null);
     const [isLoading, setIsLoading] = useState(true);
     const [errorMsg, setErrorMsg] = useState('');
+    const [upgradeLocked, setUpgradeLocked] = useState(false);
     const [hoveredIdx, setHoveredIdx] = useState(null);
 
     useEffect(() => {
+        if (!hasAccess) {
+            setUpgradeLocked(true);
+            setAnalytics(null);
+            setIsLoading(false);
+            return;
+        }
         const loadProgress = async () => {
             setIsLoading(true);
             setErrorMsg('');
+            setUpgradeLocked(false);
             try {
                 const res = await studentAnalyticsAPI.getProgressAnalytics(timeframe);
                 if (res?.data?.success) {
@@ -22,13 +32,17 @@ export function ProgressPage() {
                 }
             } catch (err) {
                 console.error('Error loading progress:', err);
-                setErrorMsg(extractApiError(err, 'Failed to load progress metrics.'));
+                if (isUpgradeRequiredError(err)) {
+                    setUpgradeLocked(true);
+                } else {
+                    setErrorMsg(extractApiError(err, 'Failed to load progress metrics.'));
+                }
             } finally {
                 setIsLoading(false);
             }
         };
         loadProgress();
-    }, [timeframe]);
+    }, [timeframe, hasAccess]);
 
     const overallProgress = Math.min(100, Math.max(0, Math.round(Number(analytics?.overall_progress ?? 0))));
     const coursesDone = Number(analytics?.courses_done ?? 0);
@@ -65,6 +79,26 @@ export function ProgressPage() {
     const areaPath = coords.length
         ? `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${(padT + innerH).toFixed(1)} L ${coords[0].x.toFixed(1)} ${(padT + innerH).toFixed(1)} Z`
         : '';
+
+    if (!hasAccess || upgradeLocked) {
+        return (
+            <div className="prg-page fade-in">
+                <div className="prg-header">
+                    <div>
+                        <h1 className="prg-title">Your Progress</h1>
+                        <p className="prg-subtitle">Track your learning journey</p>
+                    </div>
+                </div>
+
+                <UpgradeLockCard
+                    title="Progress Analytics Locked on Free Plan"
+                    description="Your Free plan includes up to 5 courses only. Detailed analytics, study hours, and quiz accuracy charts unlock with Starter, Pro, or Ultimate."
+                    requiredPlan="Starter, Pro, or Ultimate"
+                    onUpgrade={onUpgrade}
+                />
+            </div>
+        );
+    }
 
     return (
         <div className="prg-page fade-in">

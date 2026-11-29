@@ -11,7 +11,8 @@ import {
     Trophy,
 } from 'lucide-react';
 import { badgeAPI } from '../api';
-import { extractList } from '../utils/helpers';
+import { extractList, hasFeatureAccess, isUpgradeRequiredError, getPlanName } from '../utils/helpers';
+import { UpgradeLockCard } from './UpgradeLockCard';
 import './LeaderboardPage.css';
 
 const TIMEFRAMES = [
@@ -34,27 +35,41 @@ const getInitials = (name = 'User') =>
         .slice(0, 2)
         .toUpperCase() || 'U';
 
-const LeaderboardPage = ({ userData }) => {
+const LeaderboardPage = ({ userData, onUpgrade }) => {
+    const hasAccess = hasFeatureAccess(userData, 'leaderboard_access');
+    const planName = getPlanName(userData);
     const [leaderboard, setLeaderboard] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
+    const [upgradeLocked, setUpgradeLocked] = useState(false);
     const [timeframe, setTimeframe] = useState('this_month');
 
     const fetchLeaderboard = useCallback(async () => {
+        if (!hasAccess) {
+            setUpgradeLocked(true);
+            setLeaderboard([]);
+            setLoading(false);
+            return;
+        }
         try {
             setLoading(true);
+            setUpgradeLocked(false);
             const data = await badgeAPI.getLeaderboard('global', timeframe);
             const rows = extractList(data);
             setLeaderboard(rows);
             setError(null);
         } catch (err) {
             console.error('Error fetching leaderboard:', err);
-            setError('Failed to load leaderboard.');
+            if (isUpgradeRequiredError(err)) {
+                setUpgradeLocked(true);
+            } else {
+                setError('Failed to load leaderboard.');
+            }
             setLeaderboard([]);
         } finally {
             setLoading(false);
         }
-    }, [timeframe]);
+    }, [timeframe, hasAccess]);
 
     useEffect(() => {
         fetchLeaderboard();
@@ -92,6 +107,27 @@ const LeaderboardPage = ({ userData }) => {
 
     // Podium order: #2 left, #1 center, #3 right
     const podiumCards = entries.length >= 3 ? [entries[1], entries[0], entries[2]] : entries;
+
+    if (!hasAccess || upgradeLocked) {
+        return (
+            <div className="lb-shell fade-in">
+                <div className="lb-ambient-backdrop" aria-hidden="true" />
+                <div className="lb-header-row">
+                    <div>
+                        <h1 className="lb-title">Leaderboard</h1>
+                        <p className="lb-subtitle">Top learners of the community</p>
+                    </div>
+                </div>
+
+                <UpgradeLockCard
+                    title="Leaderboard Requires a Paid Plan"
+                    description={`Your current plan (${planName}) includes course access only. Upgrade to MentiQ Starter, Pro, or Ultimate to compete on the global leaderboard.`}
+                    requiredPlan="Starter, Pro, or Ultimate"
+                    onUpgrade={onUpgrade}
+                />
+            </div>
+        );
+    }
 
     return (
         <div className="lb-shell fade-in">

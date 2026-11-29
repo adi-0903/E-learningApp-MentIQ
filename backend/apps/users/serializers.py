@@ -63,6 +63,8 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
             data['access'] = str(refresh.access_token)
 
         # Add custom claims
+        from apps.payments.entitlements import get_user_entitlements
+
         data['user'] = {
             'id': str(user.id),
             'email': user.email,
@@ -78,6 +80,7 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
             'parent_id': user.parent_id,
             'profile_avatar': user.profile_avatar,
             'grade_level': user.grade_level,
+            'entitlements': get_user_entitlements(user),
         }
         return data
 
@@ -132,15 +135,20 @@ class RegisterSerializer(serializers.ModelSerializer):
 class UserProfileSerializer(serializers.ModelSerializer):
     """Full user profile serializer."""
     profile_image_url = serializers.ReadOnlyField()
+    entitlements = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         fields = [
             'id', 'email', 'name', 'role', 'bio', 'phone_number',
             'profile_image', 'profile_image_url', 'teacher_id', 'student_id', 'parent_id', 'profile_avatar',
-            'grade_level', 'is_email_verified', 'is_phone_verified', 'created_at', 'updated_at',
+            'grade_level', 'is_email_verified', 'is_phone_verified', 'entitlements', 'created_at', 'updated_at',
         ]
-        read_only_fields = ['id', 'email', 'role', 'teacher_id', 'student_id', 'parent_id', 'grade_level', 'is_email_verified', 'is_phone_verified', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'email', 'role', 'teacher_id', 'student_id', 'parent_id', 'grade_level', 'is_email_verified', 'is_phone_verified', 'entitlements', 'created_at', 'updated_at']
+
+    def get_entitlements(self, obj):
+        from apps.payments.entitlements import get_user_entitlements
+        return get_user_entitlements(obj)
 
 
 class UserUpdateSerializer(serializers.ModelSerializer):

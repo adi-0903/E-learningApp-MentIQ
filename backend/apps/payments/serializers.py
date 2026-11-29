@@ -1,5 +1,22 @@
 from rest_framework import serializers
-from .models import Payment, StudentSubscription
+from .models import Payment, PremiumPlan, StudentSubscription
+
+
+class PremiumPlanSerializer(serializers.ModelSerializer):
+    """Serializer for MentiQ subscription plans."""
+
+    class Meta:
+        model = PremiumPlan
+        fields = [
+            'id', 'tier', 'name', 'description',
+            'quarterly_price', 'annual_price', 'currency',
+            'max_courses', 'max_downloads',
+            'ai_tutor_access', 'live_classes_access',
+            'certificate_access', 'priority_support', 'analytics_access',
+            'custom_features', 'is_active', 'is_popular', 'badge_text', 'color',
+            'created_at', 'updated_at',
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
 
 
 class PaymentSerializer(serializers.ModelSerializer):

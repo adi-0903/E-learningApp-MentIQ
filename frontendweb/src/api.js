@@ -243,3 +243,10 @@ export const studentAnalyticsAPI = {
     getCourses: () => api.get('students/courses/'),
 };
 
+// Student Premium Plans API
+export const premiumAPI = {
+    getPlans: () => api.get('payments/plans/'),
+    subscribe: (planId, billingCycle = 'annual') =>
+        api.post(`payments/plans/${planId}/subscribe/`, { billing_cycle: billingCycle }),
+};
+

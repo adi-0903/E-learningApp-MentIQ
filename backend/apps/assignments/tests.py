@@ -37,6 +37,20 @@ class AssignmentAPITests(APITestCase):
             is_published=True,
         )
         Enrollment.objects.create(student=self.student, course=self.course, is_active=True)
+
+        from apps.payments.models import PremiumPlan, StudentSubscription, ensure_default_premium_plans
+        ensure_default_premium_plans()
+        starter = PremiumPlan.objects.get(tier='starter')
+        StudentSubscription.objects.create(student=self.student, plan=starter, is_active=True)
+        StudentSubscription.objects.create(student=self.other_student, plan=starter, is_active=True)
+
+        self.free_student = User.objects.create_user(
+            email='free_asg@example.com',
+            name='Free Student',
+            password='Password123!',
+            role='student',
+        )
+        Enrollment.objects.create(student=self.free_student, course=self.course, is_active=True)
         self.assignment = Assignment.objects.create(
             course=self.course,
             created_by=self.teacher,
@@ -92,3 +106,16 @@ class AssignmentAPITests(APITestCase):
         )
         self.assertEqual(res.status_code, status.HTTP_201_CREATED)
         self.assertEqual(res.data['data']['title'], 'Asyncio Exercise')
+
+    def test_free_student_cannot_access_assignments(self):
+        self.client.force_authenticate(user=self.free_student)
+        res = self.client.get('/api/v1/assignments/')
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(res.data['code'], 'premium_required')
+
+        submit_res = self.client.post(
+            f'/api/v1/assignments/{self.assignment.id}/submit/',
+            {'content': 'Should be blocked on Free tier'},
+            format='json',
+        )
+        self.assertEqual(submit_res.status_code, status.HTTP_403_FORBIDDEN)

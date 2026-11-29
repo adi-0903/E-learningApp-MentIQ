@@ -2,7 +2,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Clock, ArrowRight, BarChart3, Code2, Sparkles, CheckCircle2 } from 'lucide-react';
 import './QuizzesPage.css';
 import api from '../api';
-import { extractList, extractApiError } from '../utils/helpers';
+import { extractList, extractApiError, hasFeatureAccess, isUpgradeRequiredError, getPlanName } from '../utils/helpers';
+import { UpgradeLockCard } from './UpgradeLockCard';
 
 const getQuizTheme = (title = '', index = 0) => {
     const t = title.toLowerCase();
@@ -55,29 +56,43 @@ function QuizEmblem({ theme }) {
     );
 }
 
-export function QuizzesPage({ onTakeQuiz, onBrowseCourses }) {
+export function QuizzesPage({ onTakeQuiz, onBrowseCourses, userData, onUpgrade }) {
+    const hasAccess = hasFeatureAccess(userData, 'quizzes_access');
+    const planName = getPlanName(userData);
     const [quizzes, setQuizzes] = useState([]);
     const [activeTab, setActiveTab] = useState('available');
     const [isLoading, setIsLoading] = useState(true);
     const [errorMsg, setErrorMsg] = useState('');
+    const [upgradeLocked, setUpgradeLocked] = useState(false);
 
     useEffect(() => {
+        if (!hasAccess) {
+            setUpgradeLocked(true);
+            setQuizzes([]);
+            setIsLoading(false);
+            return;
+        }
         const loadQuizzes = async () => {
             setIsLoading(true);
             setErrorMsg('');
+            setUpgradeLocked(false);
             try {
                 const res = await api.get('quizzes/');
                 setQuizzes(extractList(res));
             } catch (err) {
                 console.error('Error loading quizzes:', err);
-                setErrorMsg(extractApiError(err, 'Failed to load quizzes.'));
+                if (isUpgradeRequiredError(err)) {
+                    setUpgradeLocked(true);
+                } else {
+                    setErrorMsg(extractApiError(err, 'Failed to load quizzes.'));
+                }
                 setQuizzes([]);
             } finally {
                 setIsLoading(false);
             }
         };
         loadQuizzes();
-    }, []);
+    }, [hasAccess]);
 
     const normalizedQuizzes = useMemo(
         () =>
@@ -109,6 +124,26 @@ export function QuizzesPage({ onTakeQuiz, onBrowseCourses }) {
     const handleStart = (quiz) => {
         onTakeQuiz?.(quiz.id);
     };
+
+    if (!hasAccess || upgradeLocked) {
+        return (
+            <div className="qz-page fade-in">
+                <div className="qz-header">
+                    <h1 className="qz-title">Quizzes</h1>
+                    <p className="qz-subtitle">Test your knowledge with interactive quizzes</p>
+                </div>
+
+                <UpgradeLockCard
+                    title="Quizzes Require a Paid Plan"
+                    description={`Your current plan (${planName}) includes course access only. Upgrade to MentiQ Starter, Pro, or Ultimate to take interactive quizzes and track scores.`}
+                    requiredPlan="Starter, Pro, or Ultimate"
+                    onUpgrade={onUpgrade}
+                    onSecondaryAction={onBrowseCourses}
+                    secondaryLabel={onBrowseCourses ? 'Browse Courses' : undefined}
+                />
+            </div>
+        );
+    }
 
     return (
         <div className="qz-page fade-in">

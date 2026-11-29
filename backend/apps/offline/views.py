@@ -122,6 +122,11 @@ class InitiateDownloadView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
+        from apps.payments.entitlements import check_download_limit
+        blocked = check_download_limit(request.user, micro_lesson_id=micro_lesson.id)
+        if blocked:
+            return blocked
+
         # Upsert download record
         download, created = OfflineDownload.objects.update_or_create(
             student=request.user,

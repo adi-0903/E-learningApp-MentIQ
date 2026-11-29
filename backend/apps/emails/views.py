@@ -30,6 +30,19 @@ class ContactFormView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
+        raw_priority = request.data.get('is_priority', False)
+        is_priority = raw_priority in (True, 'true', 'True', '1', 1)
+        if is_priority:
+            if not request.user or not request.user.is_authenticated:
+                return Response(
+                    {'success': False, 'error': {'message': 'Authentication required for Priority Support.'}},
+                    status=status.HTTP_401_UNAUTHORIZED,
+                )
+            from apps.payments.entitlements import require_feature_response
+            blocked = require_feature_response(request.user, 'priority_support')
+            if blocked:
+                return blocked
+
         serializer = ContactMessageSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(
@@ -37,9 +50,12 @@ class ContactFormView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        contact = serializer.save(
-            user=request.user if request.user.is_authenticated else None
-        )
+        extra = {'user': request.user if request.user.is_authenticated else None}
+        if is_priority:
+            subj = serializer.validated_data.get('subject', '')
+            if not subj.startswith('[PRIORITY 24/7]'):
+                extra['subject'] = f"[PRIORITY 24/7] {subj}".strip()
+        contact = serializer.save(**extra)
 
         # Notify admin + send professional acknowledgement to user
         try:
@@ -52,8 +68,12 @@ class ContactFormView(APIView):
         return Response(
             {
                 'success': True,
-                'message': "Your message has been sent. We'll get back to you shortly!",
-                'data': {'id': str(contact.id)},
+                'message': (
+                    'Your Priority 24/7 Support request has been escalated!'
+                    if is_priority
+                    else "Your message has been sent. We'll get back to you shortly!"
+                ),
+                'data': {'id': str(contact.id), 'is_priority': is_priority},
             },
             status=status.HTTP_201_CREATED,
         )
@@ -75,53 +95,7 @@ class MyContactMessagesView(generics.ListAPIView):
         return Response({'success': True, 'data': serializer.data})
 
 
-# ─── Admin Contact Management ────────────────────────────────────
-
-class AdminContactListView(generics.ListAPIView):
-    """GET /api/v1/emails/admin/contacts/ — All contact messages (admin only)."""
-    serializer_class = ContactMessageSerializer
-    permission_classes = [IsAdminOrStaff]
-    queryset = ContactMessage.objects.all()
-
-    def list(self, request, *args, **kwargs):
-        status_filter = request.query_params.get('status')
-        qs = self.get_queryset()
-        if status_filter:
-            qs = qs.filter(status=status_filter)
-        serializer = self.get_serializer(qs, many=True)
-        return Response({'success': True, 'data': serializer.data})
-
-
-class AdminContactReplyView(APIView):
-    """POST /api/v1/emails/admin/contacts/<id>/reply/ — Reply to a contact message."""
-    permission_classes = [IsAdminOrStaff]
-
-    def post(self, request, id):
-        try:
-            contact = ContactMessage.objects.get(id=id)
-        except ContactMessage.DoesNotExist:
-            return Response(
-                {'success': False, 'error': {'message': 'Contact message not found.'}},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        reply_text = request.data.get('reply_text', '').strip()
-        if not reply_text:
-            return Response(
-                {'success': False, 'error': {'message': 'reply_text is required.'}},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        from .tasks import send_contact_reply_task
-        send_contact_reply_task.delay(str(contact.id), reply_text)
-
-        return Response({
-            'success': True,
-            'message': f'Reply queued to {contact.sender_email}.',
-        })
-
-
-# ─── Email Campaigns (Admin) ──────────────────────────────────────
+# ─── Email Campaigns (Staff) ──────────────────────────────────────
 
 class EmailCampaignListCreateView(generics.ListCreateAPIView):
     """

@@ -50,6 +50,12 @@ class QuizListCreateView(generics.ListCreateAPIView):
         return queryset
 
     def list(self, request, *args, **kwargs):
+        if getattr(request.user, 'role', None) == 'student':
+            from apps.payments.entitlements import require_feature_response
+            blocked = require_feature_response(request.user, 'quizzes_access')
+            if blocked:
+                return blocked
+
         from django.db.models import Count, Max
         queryset = self.filter_queryset(self.get_queryset())
         page = self.paginate_queryset(queryset)
@@ -151,6 +157,10 @@ class QuizDetailView(generics.RetrieveUpdateDestroyAPIView):
             )
 
         if getattr(request.user, 'role', None) == 'student':
+            from apps.payments.entitlements import require_feature_response
+            blocked = require_feature_response(request.user, 'quizzes_access')
+            if blocked:
+                return blocked
             from apps.enrollments.models import Enrollment
             is_enrolled = Enrollment.objects.filter(
                 student=request.user, course=instance.course, is_active=True
@@ -247,6 +257,11 @@ class QuizSubmitView(APIView):
     permission_classes = [IsAuthenticated, IsStudent]
 
     def post(self, request, quiz_id):
+        from apps.payments.entitlements import require_feature_response
+        blocked = require_feature_response(request.user, 'quizzes_access')
+        if blocked:
+            return blocked
+
         try:
             quiz = Quiz.objects.select_related('course').prefetch_related('questions').get(
                 id=quiz_id,

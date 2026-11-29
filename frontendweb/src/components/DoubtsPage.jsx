@@ -14,7 +14,8 @@ import {
     X,
 } from 'lucide-react';
 import api from '../api.js';
-import { extractApiError, extractList } from '../utils/helpers';
+import { extractApiError, extractList, hasFeatureAccess, isUpgradeRequiredError, getPlanName } from '../utils/helpers';
+import { UpgradeLockCard } from './UpgradeLockCard';
 
 const QUICK_PROMPTS = [
     'Explain Machine Learning in simple terms',
@@ -23,8 +24,11 @@ const QUICK_PROMPTS = [
     'Help me with my assignment',
 ];
 
-export function DoubtsPage({ userRole, userData }) {
+export function DoubtsPage({ userRole, userData, onUpgrade }) {
     const isTeacher = userRole === 'teacher';
+    const hasAiAccess = hasFeatureAccess(userData, 'ai_tutor_access');
+    const planName = getPlanName(userData);
+    const [aiUpgradeLocked, setAiUpgradeLocked] = useState(false);
     const aiChatStorageKey = userData?.id ? `mentiq_ai_chat_${userData.id}` : 'mentiq_ai_chat';
     const [selectedMentor, setSelectedMentor] = useState(null);
     const [bookingMode, setBookingMode] = useState(false);
@@ -137,6 +141,10 @@ export function DoubtsPage({ userRole, userData }) {
     }, [isTeacher]);
 
     const askAiTutor = async (promptText) => {
+        if (!hasAiAccess || aiUpgradeLocked) {
+            setAiUpgradeLocked(true);
+            return;
+        }
         const trimmed = (promptText ?? aiInput).trim();
         if (!trimmed || aiSending) return;
 
@@ -165,7 +173,11 @@ export function DoubtsPage({ userRole, userData }) {
             setAiChatHistory((prev) => [...prev, aiMsg]);
         } catch (error) {
             console.error('Error asking AI mentor:', error);
-            setAiError(extractApiError(error, 'Failed to reach AI Tutor. Please try again.'));
+            if (isUpgradeRequiredError(error)) {
+                setAiUpgradeLocked(true);
+            } else {
+                setAiError(extractApiError(error, 'Failed to reach AI Tutor. Please try again.'));
+            }
         } finally {
             setAiSending(false);
         }
@@ -390,79 +402,91 @@ export function DoubtsPage({ userRole, userData }) {
 
                 {/* Right Column: 3D Robot Hero / Active Chat + "Ask Anything..." Box */}
                 <div className="ait-right">
-                    <div className="ait-stage">
-                        {aiChatHistory.length === 0 ? (
-                            <div className="ait-robot-stage" />
-                        ) : (
-                            <div className="ait-chat-panel">
-                                <div className="ait-chat-bar">
-                                    <div className="ait-chat-bar-left">
-                                        <span className="ait-online-dot" />
-                                        <span>MentiQ AI Tutor</span>
+                    {(!hasAiAccess || aiUpgradeLocked) ? (
+                        <UpgradeLockCard
+                            title="24/7 AI Tutor Requires MentiQ Pro or Ultimate"
+                            description={`Your current plan (${planName}) does not include the 24/7 AI Tutor. Upgrade to MentiQ Pro or Ultimate for instant explanations, quizzes, flashcards, and personalized study plans.`}
+                            requiredPlan="Pro or Ultimate"
+                            ctaLabel="Upgrade to Pro"
+                            onUpgrade={onUpgrade}
+                        />
+                    ) : (
+                        <>
+                            <div className="ait-stage">
+                                {aiChatHistory.length === 0 ? (
+                                    <div className="ait-robot-stage" />
+                                ) : (
+                                    <div className="ait-chat-panel">
+                                        <div className="ait-chat-bar">
+                                            <div className="ait-chat-bar-left">
+                                                <span className="ait-online-dot" />
+                                                <span>MentiQ AI Tutor</span>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                className="ait-clear-btn"
+                                                onClick={() => {
+                                                    setAiChatHistory([]);
+                                                    setAiError('');
+                                                }}
+                                                title="Clear conversation"
+                                            >
+                                                <Trash2 size={14} />
+                                                <span>Clear</span>
+                                            </button>
+                                        </div>
+
+                                        <div className="ait-thread" ref={aiThreadRef}>
+                                            {aiChatHistory.map((msg) => (
+                                                <div key={msg.id} className={`ait-msg ${msg.sender === 'me' ? 'me' : 'ai'}`}>
+                                                    <div className="ait-msg-bubble">{msg.message}</div>
+                                                </div>
+                                            ))}
+                                            {aiSending && (
+                                                <div className="ait-msg ai">
+                                                    <div className="ait-msg-bubble typing">
+                                                        <span />
+                                                        <span />
+                                                        <span />
+                                                    </div>
+                                                </div>
+                                            )}
+                                        </div>
                                     </div>
+                                )}
+                            </div>
+
+                            {/* Ask Anything Input Box */}
+                            <form
+                                className="ait-ask-box"
+                                onSubmit={(e) => {
+                                    e.preventDefault();
+                                    askAiTutor();
+                                }}
+                            >
+                                <div className="ait-ask-label">Ask Anything...</div>
+                                {aiError && <div className="ait-ask-error">{aiError}</div>}
+                                <div className="ait-ask-row">
+                                    <input
+                                        type="text"
+                                        className="ait-ask-input"
+                                        placeholder="Type your question here..."
+                                        value={aiInput}
+                                        onChange={(e) => setAiInput(e.target.value)}
+                                        disabled={aiSending}
+                                    />
                                     <button
-                                        type="button"
-                                        className="ait-clear-btn"
-                                        onClick={() => {
-                                            setAiChatHistory([]);
-                                            setAiError('');
-                                        }}
-                                        title="Clear conversation"
+                                        type="submit"
+                                        className="ait-send-circle"
+                                        aria-label="Send question"
+                                        disabled={aiSending || !aiInput.trim()}
                                     >
-                                        <Trash2 size={14} />
-                                        <span>Clear</span>
+                                        {aiSending ? <Loader2 size={18} className="spinner" /> : <ChevronRight size={20} />}
                                     </button>
                                 </div>
-
-                                <div className="ait-thread" ref={aiThreadRef}>
-                                    {aiChatHistory.map((msg) => (
-                                        <div key={msg.id} className={`ait-msg ${msg.sender === 'me' ? 'me' : 'ai'}`}>
-                                            <div className="ait-msg-bubble">{msg.message}</div>
-                                        </div>
-                                    ))}
-                                    {aiSending && (
-                                        <div className="ait-msg ai">
-                                            <div className="ait-msg-bubble typing">
-                                                <span />
-                                                <span />
-                                                <span />
-                                            </div>
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-                        )}
-                    </div>
-
-                    {/* Ask Anything Input Box */}
-                    <form
-                        className="ait-ask-box"
-                        onSubmit={(e) => {
-                            e.preventDefault();
-                            askAiTutor();
-                        }}
-                    >
-                        <div className="ait-ask-label">Ask Anything...</div>
-                        {aiError && <div className="ait-ask-error">{aiError}</div>}
-                        <div className="ait-ask-row">
-                            <input
-                                type="text"
-                                className="ait-ask-input"
-                                placeholder="Type your question here..."
-                                value={aiInput}
-                                onChange={(e) => setAiInput(e.target.value)}
-                                disabled={aiSending}
-                            />
-                            <button
-                                type="submit"
-                                className="ait-send-circle"
-                                aria-label="Send question"
-                                disabled={aiSending || !aiInput.trim()}
-                            >
-                                {aiSending ? <Loader2 size={18} className="spinner" /> : <ChevronRight size={20} />}
-                            </button>
-                        </div>
-                    </form>
+                            </form>
+                        </>
+                    )}
                 </div>
             </div>
 

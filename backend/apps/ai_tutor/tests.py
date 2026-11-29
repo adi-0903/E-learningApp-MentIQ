@@ -48,12 +48,28 @@ class GenerateQuizAuthorizationTests(TestCase):
         )
         Enrollment.objects.create(student=self.enrolled_student, course=self.course, is_active=True)
 
+        from apps.payments.models import PremiumPlan, StudentSubscription, ensure_default_premium_plans
+        ensure_default_premium_plans()
+        pro = PremiumPlan.objects.get(tier='pro')
+        StudentSubscription.objects.create(student=self.enrolled_student, plan=pro, is_active=True)
+
+        self.free_student = User.objects.create_user(
+            email='ai_free@mentiq.com', password='Password123!', name='AIFree', role='student'
+        )
+        Enrollment.objects.create(student=self.free_student, course=self.course, is_active=True)
+
     def test_unenrolled_student_cannot_generate_quiz_for_lesson(self):
         self.client.force_authenticate(user=self.unenrolled_student)
         resp = self.client.post('/api/v1/ai/generate-quiz/', {
             'lesson_id': str(self.lesson.id),
         }, format='json')
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_free_student_blocked_from_ai_tutor_endpoints(self):
+        self.client.force_authenticate(user=self.free_student)
+        resp = self.client.post('/api/v1/ai/ask/', {'query': 'Explain recursion'}, format='json')
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(resp.data['code'], 'premium_required')
 
     def test_other_teacher_cannot_generate_quiz_for_lesson(self):
         self.client.force_authenticate(user=self.other_teacher)

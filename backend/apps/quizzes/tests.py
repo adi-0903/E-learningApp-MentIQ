@@ -40,6 +40,18 @@ class QuizListStatusTests(APITestCase):
         QuizAttempt.objects.create(student=student, quiz=q1, score=1, total_questions=1)
 
         self.client.force_authenticate(user=student)
+        blocked = self.client.get('/api/v1/quizzes/')
+        self.assertEqual(blocked.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(blocked.data['feature'], 'quizzes_access')
+
+        from apps.payments.models import PremiumPlan, StudentSubscription, ensure_default_premium_plans
+        ensure_default_premium_plans()
+        StudentSubscription.objects.create(
+            student=student,
+            plan=PremiumPlan.objects.get(tier='starter'),
+            is_active=True,
+        )
+
         res = self.client.get('/api/v1/quizzes/')
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         items = res.data.get('data', res.data.get('results', res.data))

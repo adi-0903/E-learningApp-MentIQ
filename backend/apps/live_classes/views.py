@@ -250,6 +250,11 @@ class JoinLiveClassView(APIView):
             return Response({'success': False, 'error': {'message': 'Class not live.'}}, status=404)
 
         if live_class.teacher != request.user and getattr(request.user, 'role', None) != 'admin':
+            from apps.payments.entitlements import require_feature_response
+            denied = require_feature_response(request.user, 'live_classes_access')
+            if denied is not None:
+                return denied
+
             if live_class.course and not Enrollment.objects.filter(
                 student=request.user, course=live_class.course, is_active=True
             ).exists():
