@@ -1036,7 +1036,7 @@ class AdminLiveClassListView(generics.ListAPIView):
 # PREMIUM PLAN MANAGEMENT
 # ═══════════════════════════════════════════════════════════════
 
-from .models import PremiumPlan, SchoolSubscription
+from .models import PremiumPlan, SchoolSubscription, ensure_default_premium_plans
 from .serializers import AdminPremiumPlanSerializer
 
 
@@ -1071,81 +1071,7 @@ class AdminPremiumPlanInitView(APIView):
     permission_classes = [IsAuthenticated, IsAdmin]
 
     def post(self, request):
-        defaults = [
-            {
-                'tier': 'custom',
-                'name': 'MentiQ Custom',
-                'description': 'Customized pricing and features tailored specifically for your large school network.',
-                'quarterly_price': 0.00,
-                'annual_price': 0.00,
-                'max_courses': -1,
-                'max_downloads': -1,
-                'ai_tutor_access': True,
-                'live_classes_access': True,
-                'certificate_access': True,
-                'priority_support': True,
-                'analytics_access': True,
-                'custom_features': ['Everything in Enterprise', 'Custom development integration', 'Multi-school support'],
-                'color': '#10b981',
-                'badge_text': 'Let\'s Talk',
-                'is_popular': False,
-            },
-            {
-                'tier': 'pro',
-                'name': 'MentiQ Pro',
-                'description': 'Unlock advanced features and accelerate your learning journey.',
-                'quarterly_price': 1999.00,
-                'annual_price': 4999.00,
-                'max_courses': -1,
-                'max_downloads': -1,
-                'ai_tutor_access': True,
-                'live_classes_access': True,
-                'certificate_access': True,
-                'priority_support': False,
-                'analytics_access': True,
-                'custom_features': [
-                    'Unlimited courses', 'AI-powered tutoring',
-                    'Live classes', 'Certificates', 'Advanced analytics',
-                ],
-                'color': '#7c3aed',
-                'badge_text': 'Most Popular',
-                'is_popular': True,
-            },
-            {
-                'tier': 'enterprise',
-                'name': 'MentiQ Enterprise',
-                'description': 'Complete platform access with priority support for institutions.',
-                'quarterly_price': 3999.00,
-                'annual_price': 8999.00,
-                'max_courses': -1,
-                'max_downloads': -1,
-                'ai_tutor_access': True,
-                'live_classes_access': True,
-                'certificate_access': True,
-                'priority_support': True,
-                'analytics_access': True,
-                'custom_features': [
-                    'Everything in Pro', 'Priority 24/7 support',
-                    'Custom branding', 'API access', 'Team management',
-                    'Dedicated account manager',
-                ],
-                'color': '#f59e0b',
-                'badge_text': 'Best Value',
-                'is_popular': False,
-            },
-        ]
-
-        created = []
-        for plan_data in defaults:
-            tier = plan_data['tier']
-            if 'price' in plan_data:
-                del plan_data['price']
-            obj, was_created = PremiumPlan.objects.get_or_create(
-                tier=tier, defaults=plan_data
-            )
-            if was_created:
-                created.append(tier)
-
+        created = ensure_default_premium_plans()
         plans = PremiumPlan.objects.all().order_by('quarterly_price')
         return Response({
             'success': True,

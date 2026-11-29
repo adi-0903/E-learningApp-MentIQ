@@ -740,3 +740,133 @@ class StudentMessageHistoryView(generics.ListAPIView):
             (Q(sender=student) & Q(receiver_id=teacher_id)) |
             (Q(sender_id=teacher_id) & Q(receiver=student))
         ).order_by('created_at')
+
+
+class StudentProgressAnalyticsView(APIView):
+    """
+    GET /api/v1/students/progress-analytics/?timeframe=6m|3m|1y
+    Returns aggregated real student analytics and monthly time-series points.
+    """
+    permission_classes = [IsAuthenticated, IsStudent]
+
+    def get(self, request):
+        from datetime import timedelta
+        from django.utils import timezone
+
+        student = request.user
+        timeframe = (request.query_params.get('timeframe') or '6m').lower()
+        month_count = 3 if timeframe == '3m' else 12 if timeframe == '1y' else 6
+
+        enrolled_ids = list(
+            Enrollment.objects.filter(student=student, is_active=True).values_list('course_id', flat=True)
+        )
+
+        progress_rows = list(
+            CourseProgress.objects.filter(student=student, course_id__in=enrolled_ids)
+            .values('course_id', 'progress_percentage')
+        ) if enrolled_ids else []
+        progress_map = {r['course_id']: float(r['progress_percentage'] or 0.0) for r in progress_rows}
+
+        overall_progress = (
+            round(sum(progress_map.get(cid, 0.0) for cid in enrolled_ids) / len(enrolled_ids), 1)
+            if enrolled_ids else 0.0
+        )
+        courses_done = sum(1 for pct in progress_map.values() if pct >= 100.0)
+
+        lesson_seconds = (
+            LessonProgress.objects.filter(student=student).aggregate(total=Sum('time_spent'))['total'] or 0
+        )
+        quiz_rows = list(
+            QuizAttempt.objects.filter(student=student)
+            .values('score', 'total_questions', 'time_taken', 'completed_at')
+        )
+        quiz_seconds = sum((r['time_taken'] or 0) for r in quiz_rows)
+        learning_hours = round((lesson_seconds + quiz_seconds) / 3600.0, 1)
+
+        pct_scores = [
+            (r['score'] / r['total_questions']) * 100.0
+            for r in quiz_rows
+            if r.get('total_questions')
+        ]
+        quiz_accuracy = round(sum(pct_scores) / len(pct_scores), 1) if pct_scores else 0.0
+
+        # Build calendar-month buckets ending with current month
+        now = timezone.now()
+        buckets = []
+        year = now.year
+        month = now.month
+        for _ in range(month_count):
+            buckets.append((year, month))
+            month -= 1
+            if month == 0:
+                month = 12
+                year -= 1
+        buckets.reverse()
+
+        total_enrolled_lessons = (
+            Lesson.objects.filter(course_id__in=enrolled_ids, is_deleted=False).count()
+            if enrolled_ids else 0
+        )
+        completed_lessons = list(
+            LessonProgress.objects.filter(
+                student=student,
+                completed=True,
+                lesson__course_id__in=enrolled_ids,
+            ).values('completed_at', 'updated_at', 'time_spent')
+        ) if enrolled_ids else []
+
+        import calendar
+        series = []
+        for b_year, b_month in buckets:
+            last_day = calendar.monthrange(b_year, b_month)[1]
+            # Quiz accuracy inside this month
+            month_quiz_pcts = [
+                (r['score'] / r['total_questions']) * 100.0
+                for r in quiz_rows
+                if r.get('total_questions') and r.get('completed_at')
+                and r['completed_at'].year == b_year and r['completed_at'].month == b_month
+            ]
+            # Cumulative lessons completed on or before end of this month
+            cum_completed = 0
+            month_lessons_done = 0
+            for lp in completed_lessons:
+                ts = lp.get('completed_at') or lp.get('updated_at')
+                if not ts:
+                    continue
+                if (ts.year, ts.month) <= (b_year, b_month):
+                    cum_completed += 1
+                if (ts.year, ts.month) == (b_year, b_month):
+                    month_lessons_done += 1
+
+            cum_progress_pct = (
+                round((cum_completed / total_enrolled_lessons) * 100.0, 1)
+                if total_enrolled_lessons > 0 else 0.0
+            )
+            if month_quiz_pcts:
+                value = round(sum(month_quiz_pcts) / len(month_quiz_pcts))
+            elif month_lessons_done > 0 or cum_completed > 0:
+                value = round(cum_progress_pct)
+            else:
+                value = 0
+
+            series.append({
+                'label': f"{calendar.month_abbr[b_month]}",
+                'year': b_year,
+                'month': b_month,
+                'value': value,
+                'completed_lessons': month_lessons_done,
+                'quiz_accuracy': round(sum(month_quiz_pcts) / len(month_quiz_pcts), 1) if month_quiz_pcts else None,
+            })
+
+        return Response({
+            'success': True,
+            'data': {
+                'timeframe': timeframe if timeframe in ('3m', '6m', '1y') else '6m',
+                'overall_progress': overall_progress,
+                'courses_done': courses_done,
+                'total_courses': len(enrolled_ids),
+                'learning_hours': learning_hours,
+                'quiz_accuracy': quiz_accuracy,
+                'series': series,
+            },
+        })

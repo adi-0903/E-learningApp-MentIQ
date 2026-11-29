@@ -285,16 +285,37 @@ function App() {
 
     if (isInitializing) {
         return (
-            <div className="splash-screen">
-                <div className="splash-glow"></div>
-                <div className="splash-content">
-                    <div className="splash-orb">
-                        <div className="splash-orb-inner">M</div>
+            <div className="splash-screen" role="status" aria-live="polite" aria-label="Preparing your MentiQ workspace">
+                <div className="splash-grid-bg" aria-hidden="true" />
+                <div className="splash-glow splash-glow-primary" aria-hidden="true" />
+                <div className="splash-glow splash-glow-secondary" aria-hidden="true" />
+
+                <div className="splash-card">
+                    <div className="splash-orb-stage" aria-hidden="true">
+                        <div className="splash-orbit-ring" />
+                        <div className="splash-orb">
+                            <div className="splash-orb-inner">
+                                <img src="/Logo.png" alt="MentiQ" className="splash-logo-img" />
+                            </div>
+                        </div>
                     </div>
+
                     <h1 className="splash-title">MentiQ</h1>
-                    <p className="splash-subtitle">Preparing your workspace...</p>
+                    <div className="splash-pill-tag">Learn &bull; Practice &bull; Grow</div>
+
+                    <div className="splash-status-row">
+                        <span className="splash-live-dot" aria-hidden="true" />
+                        <p className="splash-subtitle">Syncing your learning workspace...</p>
+                    </div>
+
                     <div className="splash-loader">
-                        <div className="splash-loader-bar"></div>
+                        <div className="splash-loader-bar" />
+                    </div>
+
+                    <div className="splash-modules" aria-hidden="true">
+                        <span className="splash-module-chip">Courses</span>
+                        <span className="splash-module-chip delay-1">Progress</span>
+                        <span className="splash-module-chip delay-2">AI Tutor</span>
                     </div>
                 </div>
             </div>

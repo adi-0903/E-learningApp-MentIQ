@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
     FileText,
     CheckCircle2,
@@ -12,49 +12,11 @@ import {
     BarChart3,
     FlaskConical,
     BrainCircuit,
+    X,
 } from 'lucide-react';
 import './AssignmentsPage.css';
-import api from '../api';
+import { assignmentAPI, studentAnalyticsAPI } from '../api';
 import { extractList, extractApiError } from '../utils/helpers';
-
-const STARTER_COURSES = [
-    {
-        id: 'starter-ml',
-        title: 'Machine Learning',
-        description: 'Build a model to predict housing prices using regression.',
-        category: 'ML',
-        progress_percentage: 0,
-        dueDays: 2,
-        isStarter: true,
-    },
-    {
-        id: 'starter-da',
-        title: 'Data Analytics Project',
-        description: 'Analyze the global sales dataset and find insights.',
-        category: 'Data Science',
-        progress_percentage: 0,
-        dueDays: 4,
-        isStarter: true,
-    },
-    {
-        id: 'starter-py',
-        title: 'Python for Data Science',
-        description: 'Complete the exercises on NumPy and Pandas.',
-        category: 'Python',
-        progress_percentage: 0,
-        dueDays: 6,
-        isStarter: true,
-    },
-    {
-        id: 'starter-ai',
-        title: 'Artificial Intelligence',
-        description: 'Implement a chatbot using LLM APIs.',
-        category: 'AI',
-        progress_percentage: 0,
-        dueDays: 8,
-        isStarter: true,
-    },
-];
 
 const getVisualTheme = (title = '', index = 0) => {
     const t = title.toLowerCase();
@@ -79,81 +41,93 @@ const getVisualTheme = (title = '', index = 0) => {
     return themes[index % themes.length];
 };
 
+const formatDueInfo = (iso, isCompleted) => {
+    if (isCompleted) {
+        return { dueLabel: iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Completed', daysLeftLabel: 'Submitted' };
+    }
+    if (!iso) {
+        return { dueLabel: 'No due date', daysLeftLabel: 'Self-paced' };
+    }
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) {
+        return { dueLabel: 'No due date', daysLeftLabel: 'Self-paced' };
+    }
+    const diffDays = Math.ceil((d.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+    const daysLeftLabel = diffDays < 0 ? `${Math.abs(diffDays)}d overdue` : diffDays === 0 ? 'Due today' : `${diffDays} days left`;
+    return {
+        dueLabel: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+        daysLeftLabel,
+    };
+};
+
 export function AssignmentsPage({ onSelectCourse, onBrowseCourses }) {
-    const [courses, setCourses] = useState([]);
+    const [rawAssignments, setRawAssignments] = useState([]);
     const [overallProgress, setOverallProgress] = useState(0);
     const [isLoading, setIsLoading] = useState(true);
     const [errorMsg, setErrorMsg] = useState('');
     const [filter, setFilter] = useState('all');
 
-    useEffect(() => {
-        const loadAssignments = async () => {
-            setIsLoading(true);
-            setErrorMsg('');
-            try {
-                const [coursesRes, dashRes] = await Promise.all([
-                    api.get('students/courses/'),
-                    api.get('students/dashboard/').catch(() => null),
-                ]);
-                const enrolled = extractList(coursesRes);
-                if (enrolled.length > 0) {
-                    setCourses(enrolled);
-                } else {
-                    const catalogRes = await api.get('courses/').catch(() => null);
-                    const catalog = catalogRes ? extractList(catalogRes) : [];
-                    setCourses(catalog.length > 0 ? catalog : STARTER_COURSES);
-                }
-                if (dashRes?.data?.success) {
-                    setOverallProgress(
-                        Math.min(100, Math.max(0, Math.round(Number(dashRes.data.data?.overall_progress ?? 0))))
-                    );
-                }
-            } catch (err) {
-                console.error('Error loading assignments:', err);
-                setErrorMsg(extractApiError(err, 'Failed to load assignments.'));
-                setCourses(STARTER_COURSES);
-            } finally {
-                setIsLoading(false);
+    const [activeAssignment, setActiveAssignment] = useState(null);
+    const [submissionText, setSubmissionText] = useState('');
+    const [submissionUrl, setSubmissionUrl] = useState('');
+    const [isSubmitting, setIsSubmitting] = useState(false);
+
+    const loadAssignments = useCallback(async () => {
+        setIsLoading(true);
+        setErrorMsg('');
+        try {
+            const [asgRes, dashRes] = await Promise.all([
+                assignmentAPI.list(),
+                studentAnalyticsAPI.getDashboard().catch(() => null),
+            ]);
+            setRawAssignments(extractList(asgRes));
+            if (dashRes?.data?.success) {
+                setOverallProgress(
+                    Math.min(100, Math.max(0, Math.round(Number(dashRes.data.data?.overall_progress ?? 0))))
+                );
             }
-        };
-        loadAssignments();
+        } catch (err) {
+            console.error('Error loading assignments:', err);
+            setErrorMsg(extractApiError(err, 'Failed to load assignments.'));
+            setRawAssignments([]);
+        } finally {
+            setIsLoading(false);
+        }
     }, []);
+
+    useEffect(() => {
+        loadAssignments();
+    }, [loadAssignments]);
 
     const assignments = useMemo(
         () =>
-            courses.map((c, idx) => {
-                const pct = Math.min(100, Math.max(0, Math.round(Number(c.progress_percentage ?? 0))));
-                const isCompleted = pct >= 100;
-                const visual = getVisualTheme(c.title, idx);
-                const daysLeft = c.dueDays || (idx + 1) * 2;
-                const dueDate = new Date();
-                dueDate.setDate(dueDate.getDate() + daysLeft);
-                const formattedTitle =
-                    c.isStarter || /assignment|project|science|intelligence/i.test(c.title)
-                        ? (c.title === 'Machine Learning' ? 'Machine Learning Assignment' : c.title)
-                        : `${c.title} Assignment`;
+            rawAssignments.map((item, idx) => {
+                const isCompleted = Boolean(item.is_submitted || item.status === 'submitted' || item.status === 'graded');
+                const visual = getVisualTheme(`${item.course_title || ''} ${item.title || ''}`, idx);
+                const { dueLabel, daysLeftLabel } = formatDueInfo(item.due_date, isCompleted);
                 return {
-                    id: c.id,
-                    isStarter: Boolean(c.isStarter),
-                    title: formattedTitle,
-                    description: c.description || `Complete the practical exercises and assessment for ${c.title}.`,
-                    tag: c.category ? String(c.category).replace(/_/g, ' ') : visual.tag,
+                    id: item.id,
+                    courseId: item.course,
+                    courseTitle: item.course_title || 'Course',
+                    title: item.title,
+                    description: item.description || `Complete the assignment requirements for ${item.course_title || 'this course'}.`,
+                    tag: item.course_category ? String(item.course_category).replace(/_/g, ' ') : visual.tag,
                     tone: visual.tone,
                     Icon: visual.Icon,
-                    dueLabel: dueDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-                    daysLeftLabel: isCompleted ? 'Submitted' : `${daysLeft} days left`,
+                    dueLabel,
+                    daysLeftLabel,
                     isCompleted,
-                    progress: pct,
+                    maxPoints: item.max_points ?? 100,
+                    submission: item.submission || null,
                 };
             }),
-        [courses]
+        [rawAssignments]
     );
 
     const completedCount = assignments.filter((a) => a.isCompleted).length;
     const pendingCount = assignments.filter((a) => !a.isCompleted).length;
-    const realItems = assignments.filter((a) => !a.isStarter);
-    const computedProgress = realItems.length
-        ? Math.round(realItems.reduce((sum, a) => sum + a.progress, 0) / realItems.length)
+    const computedProgress = assignments.length
+        ? Math.round((completedCount / assignments.length) * 100)
         : overallProgress;
 
     const visibleAssignments = useMemo(() => {
@@ -162,11 +136,31 @@ export function AssignmentsPage({ onSelectCourse, onBrowseCourses }) {
         return assignments;
     }, [assignments, filter]);
 
-    const handleOpenAssignment = (item) => {
-        if (item.isStarter) {
-            onBrowseCourses?.();
-        } else {
-            onSelectCourse?.(item.id);
+    const openSubmissionModal = (item) => {
+        setActiveAssignment(item);
+        setSubmissionText(item.submission?.content || '');
+        setSubmissionUrl(item.submission?.submission_url || '');
+    };
+
+    const handleSubmitAssignment = async (e) => {
+        e.preventDefault();
+        if (!activeAssignment || isSubmitting) return;
+        setIsSubmitting(true);
+        setErrorMsg('');
+        try {
+            const res = await assignmentAPI.submit(activeAssignment.id, {
+                content: submissionText,
+                submission_url: submissionUrl,
+            });
+            const updated = res.data?.data;
+            if (updated) {
+                setRawAssignments((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+            }
+            setActiveAssignment(null);
+        } catch (err) {
+            setErrorMsg(extractApiError(err, 'Failed to submit assignment.'));
+        } finally {
+            setIsSubmitting(false);
         }
     };
 
@@ -267,7 +261,9 @@ export function AssignmentsPage({ onSelectCourse, onBrowseCourses }) {
                     <div>
                         <div className="asg-kpi-progress-title">Overall Progress</div>
                         <div className="asg-kpi-trend">
-                            {computedProgress > 0 ? `↑ +${Math.min(18, computedProgress)}%` : 'Ready to start'}
+                            {assignments.length > 0
+                                ? `${completedCount} of ${assignments.length} submitted`
+                                : 'No active assignments'}
                         </div>
                     </div>
                 </div>
@@ -310,6 +306,14 @@ export function AssignmentsPage({ onSelectCourse, onBrowseCourses }) {
 
                 {isLoading ? (
                     <div className="asg-empty">Loading your assignments...</div>
+                ) : assignments.length === 0 ? (
+                    <div className="asg-empty">
+                        <p>No assignments have been assigned for your enrolled courses yet.</p>
+                        <button type="button" className="asg-start-btn" onClick={() => onBrowseCourses?.()}>
+                            <span>Explore Courses</span>
+                            <ArrowRight size={14} />
+                        </button>
+                    </div>
                 ) : visibleAssignments.length === 0 ? (
                     <div className="asg-empty">
                         <p>No assignments match this filter.</p>
@@ -326,7 +330,7 @@ export function AssignmentsPage({ onSelectCourse, onBrowseCourses }) {
                                 <div
                                     key={item.id}
                                     className="asg-row"
-                                    onClick={() => handleOpenAssignment(item)}
+                                    onClick={() => openSubmissionModal(item)}
                                 >
                                     <div className="asg-row-main">
                                         <div className={`asg-row-icon ${item.tone}`}>
@@ -335,7 +339,7 @@ export function AssignmentsPage({ onSelectCourse, onBrowseCourses }) {
                                         <div className="asg-row-copy">
                                             <h3>{item.title}</h3>
                                             <p>{item.description}</p>
-                                            <span className={`asg-tag ${item.tone}`}>{item.tag}</span>
+                                            <span className={`asg-tag ${item.tone}`}>{item.courseTitle}</span>
                                         </div>
                                     </div>
 
@@ -361,10 +365,10 @@ export function AssignmentsPage({ onSelectCourse, onBrowseCourses }) {
                                         className="asg-start-btn"
                                         onClick={(e) => {
                                             e.stopPropagation();
-                                            handleOpenAssignment(item);
+                                            openSubmissionModal(item);
                                         }}
                                     >
-                                        <span>{item.isCompleted ? 'Review' : 'Start'}</span>
+                                        <span>{item.isCompleted ? 'Review' : 'Submit'}</span>
                                         <ArrowRight size={14} />
                                     </button>
                                 </div>
@@ -390,10 +394,154 @@ export function AssignmentsPage({ onSelectCourse, onBrowseCourses }) {
                     className="asg-promo-btn"
                     onClick={() => (filter === 'all' ? onBrowseCourses?.() : setFilter('all'))}
                 >
-                    <span>View All Assignments</span>
+                    <span>{filter === 'all' ? 'Browse Courses' : 'View All Assignments'}</span>
                     <ArrowRight size={15} />
                 </button>
             </div>
+
+            {/* Inline Assignment Submission Modal */}
+            {activeAssignment && (
+                <div
+                    role="dialog"
+                    aria-modal="true"
+                    style={{
+                        position: 'fixed',
+                        inset: 0,
+                        background: 'rgba(6, 10, 26, 0.78)',
+                        backdropFilter: 'blur(8px)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: '20px',
+                        zIndex: 60,
+                    }}
+                >
+                    <div
+                        style={{
+                            width: '100%',
+                            maxWidth: '500px',
+                            background: 'linear-gradient(180deg, rgba(22, 26, 56, 0.98), rgba(14, 18, 42, 0.98))',
+                            border: '1px solid rgba(129, 140, 248, 0.28)',
+                            borderRadius: '18px',
+                            padding: '22px',
+                            color: '#f8fafc',
+                        }}
+                    >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', marginBottom: '12px' }}>
+                            <div>
+                                <div style={{ fontSize: '0.78rem', color: '#a5b4fc', marginBottom: '4px' }}>
+                                    {activeAssignment.courseTitle} • Max {activeAssignment.maxPoints} pts
+                                </div>
+                                <h3 style={{ margin: 0, fontSize: '1.15rem' }}>{activeAssignment.title}</h3>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setActiveAssignment(null)}
+                                aria-label="Close modal"
+                                style={{
+                                    background: 'rgba(255,255,255,0.08)',
+                                    border: 'none',
+                                    color: '#cbd5e1',
+                                    borderRadius: '8px',
+                                    padding: '6px',
+                                    cursor: 'pointer',
+                                }}
+                            >
+                                <X size={16} />
+                            </button>
+                        </div>
+
+                        <p style={{ margin: '0 0 16px', fontSize: '0.9rem', color: '#cbd5e1' }}>
+                            {activeAssignment.description}
+                        </p>
+
+                        <form onSubmit={handleSubmitAssignment} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                            <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '0.85rem', color: '#cbd5e1' }}>
+                                Written Response / Notes
+                                <textarea
+                                    rows="4"
+                                    placeholder="Describe your solution or paste notes..."
+                                    value={submissionText}
+                                    onChange={(e) => setSubmissionText(e.target.value)}
+                                    style={{
+                                        borderRadius: '10px',
+                                        border: '1px solid rgba(148,163,184,0.25)',
+                                        background: 'rgba(10, 14, 34, 0.72)',
+                                        color: '#f8fafc',
+                                        padding: '10px 12px',
+                                        font: 'inherit',
+                                    }}
+                                />
+                            </label>
+                            <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '0.85rem', color: '#cbd5e1' }}>
+                                Submission Link (Optional)
+                                <input
+                                    type="url"
+                                    placeholder="https://github.com/..."
+                                    value={submissionUrl}
+                                    onChange={(e) => setSubmissionUrl(e.target.value)}
+                                    style={{
+                                        borderRadius: '10px',
+                                        border: '1px solid rgba(148,163,184,0.25)',
+                                        background: 'rgba(10, 14, 34, 0.72)',
+                                        color: '#f8fafc',
+                                        padding: '9px 12px',
+                                        font: 'inherit',
+                                    }}
+                                />
+                            </label>
+
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px', gap: '10px' }}>
+                                {activeAssignment.courseId ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            const cid = activeAssignment.courseId;
+                                            setActiveAssignment(null);
+                                            onSelectCourse?.(cid);
+                                        }}
+                                        style={{
+                                            background: 'none',
+                                            border: 'none',
+                                            color: '#93c5fd',
+                                            cursor: 'pointer',
+                                            fontSize: '0.85rem',
+                                            padding: 0,
+                                        }}
+                                    >
+                                        Open Course Material →
+                                    </button>
+                                ) : <span />}
+
+                                <div style={{ display: 'flex', gap: '8px' }}>
+                                    <button
+                                        type="button"
+                                        onClick={() => setActiveAssignment(null)}
+                                        style={{
+                                            padding: '9px 14px',
+                                            borderRadius: '10px',
+                                            border: '1px solid rgba(148,163,184,0.28)',
+                                            background: 'transparent',
+                                            color: '#e2e8f0',
+                                            cursor: 'pointer',
+                                        }}
+                                    >
+                                        Cancel
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        className="asg-start-btn"
+                                        disabled={isSubmitting || (!submissionText.trim() && !submissionUrl.trim())}
+                                    >
+                                        <span>{isSubmitting ? 'Submitting...' : activeAssignment.isCompleted ? 'Update Submission' : 'Submit Work'}</span>
+                                        <ArrowRight size={14} />
+                                    </button>
+                                </div>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

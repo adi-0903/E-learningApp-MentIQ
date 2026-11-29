@@ -217,3 +217,29 @@ export const cognitiveAPI = {
     },
 };
 
+// Community & Study Groups API
+export const communityAPI = {
+    getPosts: (tab = 'discussions') => api.get(`community/posts/?tab=${tab}`),
+    createPost: (payload) => api.post('community/posts/', payload),
+    toggleLike: (postId) => api.post(`community/posts/${postId}/like/`),
+    addReply: (postId, content) => api.post(`community/posts/${postId}/reply/`, { content }),
+    getGroups: () => api.get('community/groups/'),
+    createGroup: (payload) => api.post('community/groups/', payload),
+    toggleJoinGroup: (groupId) => api.post(`community/groups/${groupId}/join/`),
+};
+
+// Assignments API
+export const assignmentAPI = {
+    list: () => api.get('assignments/'),
+    create: (payload) => api.post('assignments/', payload),
+    submit: (assignmentId, payload) => api.post(`assignments/${assignmentId}/submit/`, payload),
+};
+
+// Student Analytics API
+export const studentAnalyticsAPI = {
+    getProgressAnalytics: (timeframe = '6m') =>
+        api.get(`students/progress-analytics/?timeframe=${timeframe}`),
+    getDashboard: () => api.get('students/dashboard/'),
+    getCourses: () => api.get('students/courses/'),
+};
+

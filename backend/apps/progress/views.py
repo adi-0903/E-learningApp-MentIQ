@@ -161,19 +161,30 @@ class MyBadgesView(ListAPIView):
 class LeaderboardView(APIView):
     """
     GET /api/v1/progress/leaderboard/
-    Get leaderboard with filters (global/school/class).
+    Get leaderboard with filters (global/school/class) and timeframe (all_time/this_month/this_week).
     Query params: scope (default: 'global'), timeframe (default: 'all_time')
     """
     permission_classes = [IsAuthenticated]
     
     def get(self, request):
         scope = request.query_params.get('scope', 'global')
+        timeframe = request.query_params.get('timeframe', 'all_time')
         
         # Base query for students with badges
+        from datetime import timedelta
         from django.db.models import Count, Q
+        from django.utils import timezone
         from apps.users.models import User
         
-        query = StudentBadge.objects.filter(is_claimed=True).values('student').annotate(
+        query = StudentBadge.objects.filter(is_claimed=True)
+        if timeframe == 'this_week':
+            cutoff = timezone.now() - timedelta(days=7)
+            query = query.filter(Q(awarded_at__gte=cutoff) | Q(awarded_at__isnull=True, created_at__gte=cutoff))
+        elif timeframe == 'this_month':
+            cutoff = timezone.now() - timedelta(days=30)
+            query = query.filter(Q(awarded_at__gte=cutoff) | Q(awarded_at__isnull=True, created_at__gte=cutoff))
+
+        query = query.values('student').annotate(
             total_badges=Count('id'),
             rare_badges=Count('id', filter=Q(badge__rarity__in=['RARE', 'EPIC', 'LEGENDARY', 'MYTHIC']))
         )

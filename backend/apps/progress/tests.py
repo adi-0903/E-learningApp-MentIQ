@@ -518,3 +518,40 @@ class QuizPercentageBadgeTest(TestCase):
         QuizAttempt.objects.create(student=student, quiz=quiz, score=7, total_questions=10)
         res = check_and_award_badge(student, 'quiz_novice')
         self.assertTrue(res['awarded'])
+
+
+class LeaderboardTimeframeTests(TestCase):
+    def test_leaderboard_timeframe_filters_this_week(self):
+        from datetime import timedelta
+        from django.utils import timezone
+
+        student = User.objects.create_user(email='lb_tf@mentiq.com', password='Password123!', name='TF', role='student')
+        badge = AchievementBadge.objects.create(
+            name='Weekly Star',
+            description='Earned this week',
+            rarity='RARE',
+            criteria_type='quiz_mastery',
+            criteria_threshold=1,
+        )
+        StudentBadge.objects.create(
+            student=student,
+            badge=badge,
+            is_claimed=True,
+            awarded_at=timezone.now() - timedelta(days=1),
+        )
+        old_student = User.objects.create_user(email='lb_old@mentiq.com', password='Password123!', name='Old', role='student')
+        old_sb = StudentBadge.objects.create(
+            student=old_student,
+            badge=badge,
+            is_claimed=True,
+            awarded_at=timezone.now() - timedelta(days=45),
+        )
+
+        client = APIClient()
+        client.force_authenticate(user=student)
+        res = client.get('/api/v1/progress/leaderboard/?timeframe=this_week')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        names = [row['student_name'] for row in res.data]
+        self.assertIn('TF', names)
+        self.assertNotIn('Old', names)
+

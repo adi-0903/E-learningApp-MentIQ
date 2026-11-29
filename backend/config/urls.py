@@ -43,6 +43,8 @@ urlpatterns = [
     path('api/v1/offline/', include('apps.offline.urls')),
     path('api/v1/parents/', include('apps.parents.urls')),
     path('api/v1/intelligence/', include('apps.intelligence.urls')),
+    path('api/v1/community/', include('apps.community.urls')),
+    path('api/v1/assignments/', include('apps.assignments.urls')),
 
     # API Documentation
     path('api/schema/', SpectacularAPIView.as_view(), name='schema'),

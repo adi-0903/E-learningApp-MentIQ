@@ -414,7 +414,7 @@ export function ClassroomPage({ userRole }) {
 
     const attendanceRate = Math.min(100, Math.max(0, Math.round(Number(studentStats?.attendance_percentage ?? 0))));
     const attendedCount = Number(studentStats?.total_lessons_completed ?? liveClasses.filter((c) => c.status === 'ended').length);
-    const avgRating = '4.8';
+    const totalSessionsCount = liveClasses.length;
 
     // ─── MEETING VIEW (Embedded Jitsi) ─────────────────────────────
     if (activeMeeting) {
@@ -774,10 +774,10 @@ export function ClassroomPage({ userRole }) {
                         </div>
 
                         <div className="lc-ring-item">
-                            <div className="lc-ring gold" style={{ '--pct': 92 }}>
-                                <span>{avgRating}<small>/5</small></span>
+                            <div className="lc-ring gold" style={{ '--pct': Math.min(100, totalSessionsCount * 10) }}>
+                                <span>{totalSessionsCount}</span>
                             </div>
-                            <span className="lc-ring-label">Avg Rating</span>
+                            <span className="lc-ring-label">Total Sessions</span>
                         </div>
                     </div>
                 </div>

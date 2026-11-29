@@ -15,8 +15,8 @@ from apps.courses.models import Course
 from apps.enrollments.models import Enrollment
 from apps.progress.models import CourseProgress
 
-from .models import Payment
-from .serializers import CreateCheckoutSerializer, PaymentSerializer
+from .models import Payment, StudentSubscription
+from .serializers import CreateCheckoutSerializer, PaymentSerializer, StudentSubscriptionSerializer
 
 logger = logging.getLogger(__name__)
 
@@ -256,3 +256,78 @@ class PaymentHistoryView(generics.ListAPIView):
         return Payment.objects.filter(
             student=user
         ).select_related('course')
+
+
+class StudentPremiumPlanListView(APIView):
+    """
+    GET /api/v1/payments/plans/
+    Lists active MentiQ premium plans and the current user's active subscription.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from apps.admin_panel.models import PremiumPlan, ensure_default_premium_plans
+        from apps.admin_panel.serializers import AdminPremiumPlanSerializer
+
+        if not PremiumPlan.objects.exists():
+            ensure_default_premium_plans()
+
+        plans = PremiumPlan.objects.filter(is_active=True).order_by('quarterly_price')
+        active_sub = (
+            StudentSubscription.objects.filter(student=request.user, is_active=True)
+            .select_related('plan')
+            .first()
+        )
+        return Response({
+            'success': True,
+            'count': plans.count(),
+            'active_plan_id': str(active_sub.plan_id) if active_sub else None,
+            'active_subscription': StudentSubscriptionSerializer(active_sub).data if active_sub else None,
+            'data': AdminPremiumPlanSerializer(plans, many=True).data,
+        })
+
+
+class StudentPremiumPlanSubscribeView(APIView):
+    """
+    POST /api/v1/payments/plans/<uuid:plan_id>/subscribe/
+    Activates or switches the authenticated student's MentiQ premium plan.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, plan_id):
+        from datetime import timedelta
+        from django.utils import timezone
+        from apps.admin_panel.models import PremiumPlan
+
+        try:
+            plan = PremiumPlan.objects.get(id=plan_id, is_active=True)
+        except PremiumPlan.DoesNotExist:
+            return Response(
+                {'success': False, 'message': 'Premium plan not found.'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        billing_cycle = (request.data.get('billing_cycle') or 'annual').lower()
+        if billing_cycle not in ('annual', 'quarterly'):
+            billing_cycle = 'annual'
+
+        amount_paid = plan.annual_price if billing_cycle == 'annual' else plan.quarterly_price
+        end_date = timezone.now() + timedelta(days=365 if billing_cycle == 'annual' else 90)
+
+        StudentSubscription.objects.filter(student=request.user, is_active=True).update(is_active=False)
+        subscription = StudentSubscription.objects.create(
+            student=request.user,
+            plan=plan,
+            billing_cycle=billing_cycle,
+            amount_paid=amount_paid,
+            currency=plan.currency or 'INR',
+            end_date=end_date,
+            is_active=True,
+        )
+
+        return Response({
+            'success': True,
+            'message': f'Welcome to {plan.name} ({billing_cycle.title()})!',
+            'active_plan_id': str(plan.id),
+            'active_subscription': StudentSubscriptionSerializer(subscription).data,
+        }, status=status.HTTP_200_OK)

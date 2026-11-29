@@ -64,3 +64,42 @@ class Payment(TimeStampedModel):
 
     def __str__(self):
         return f"{self.student.name} - {self.course.title} ({self.amount} {self.currency}) [{self.status}]"
+
+
+class StudentSubscription(TimeStampedModel):
+    """Tracks an individual learner's active MentiQ Premium subscription."""
+
+    class BillingCycleChoices(models.TextChoices):
+        ANNUAL = 'annual', 'Annual'
+        QUARTERLY = 'quarterly', 'Quarterly'
+
+    student = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='premium_subscriptions',
+    )
+    plan = models.ForeignKey(
+        'admin_panel.PremiumPlan',
+        on_delete=models.CASCADE,
+        related_name='student_subscriptions',
+    )
+    billing_cycle = models.CharField(
+        max_length=15,
+        choices=BillingCycleChoices.choices,
+        default=BillingCycleChoices.ANNUAL,
+    )
+    amount_paid = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    currency = models.CharField(max_length=3, default='INR')
+    start_date = models.DateTimeField(auto_now_add=True)
+    end_date = models.DateTimeField(null=True, blank=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+
+    class Meta:
+        db_table = 'student_subscriptions'
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['student', 'is_active']),
+        ]
+
+    def __str__(self):
+        return f"{self.student.name} - {self.plan.name} ({self.billing_cycle})"

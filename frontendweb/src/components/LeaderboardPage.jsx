@@ -14,14 +14,6 @@ import { badgeAPI } from '../api';
 import { extractList } from '../utils/helpers';
 import './LeaderboardPage.css';
 
-const STARTER_LEADERS = [
-    { id: 'lb-1', name: 'Sneha Kapoor', score: 12450, badges: 14, streak: 21, initials: 'SK', tone: 'gold' },
-    { id: 'lb-2', name: 'Arjun Mehta', score: 11980, badges: 12, streak: 16, initials: 'AM', tone: 'teal' },
-    { id: 'lb-3', name: 'Aditya Singhal', score: 10720, badges: 10, streak: 12, initials: 'AS', tone: 'purple', isCurrentUser: true },
-    { id: 'lb-4', name: 'Priya Sharma', score: 9860, badges: 9, streak: 9, initials: 'PS', tone: 'amber' },
-    { id: 'lb-5', name: 'Rohan Verma', score: 9240, badges: 8, streak: 7, initials: 'RV', tone: 'blue' },
-];
-
 const TIMEFRAMES = [
     { id: 'this_month', label: 'Monthly' },
     { id: 'this_week', label: 'Weekly' },
@@ -31,7 +23,7 @@ const TIMEFRAMES = [
 const XP_WAYS = [
     { icon: BookOpen, label: 'Complete a Course Lesson', xp: '+50 XP', tone: 'blue' },
     { icon: CheckSquare, label: 'Score 80%+ on a Quiz', xp: '+150 XP', tone: 'purple' },
-    { icon: Flame, label: 'Maintain 7-Day Streak', xp: '+300 XP', tone: 'amber' },
+    { icon: Flame, label: 'Earn Achievement Badges', xp: '+10 pts', tone: 'amber' },
 ];
 
 const getInitials = (name = 'User') =>
@@ -70,40 +62,28 @@ const LeaderboardPage = ({ userData }) => {
 
     const entries = useMemo(() => {
         const tones = ['gold', 'teal', 'purple', 'amber', 'blue'];
-        if (leaderboard.length > 0) {
-            return leaderboard.map((row, idx) => {
-                const name = row.student_name || row.name || row.user_name || 'Learner';
-                const isYou = Boolean(
-                    (userData?.id && String(row.student_id || row.user_id || row.id) === String(userData.id)) ||
-                    (userData?.name && name.toLowerCase() === userData.name.toLowerCase())
-                );
-                return {
-                    id: row.id || `entry-${idx}`,
-                    rank: row.rank || idx + 1,
-                    name,
-                    score: Number(row.score ?? row.points ?? row.xp ?? 0),
-                    badges: Number(row.total_badges ?? Math.max(1, 12 - idx * 2)),
-                    streak: Number(row.streak_days ?? Math.max(2, 14 - idx * 2)),
-                    initials: getInitials(name),
-                    tone: tones[idx % tones.length],
-                    isYou,
-                };
-            });
-        }
-        return STARTER_LEADERS.map((s, idx) => {
-            const displayName = s.isCurrentUser && userData?.name ? userData.name : s.name;
+        return leaderboard.map((row, idx) => {
+            const name = row.student_name || row.name || row.user_name || 'Learner';
+            const isYou = Boolean(
+                (userData?.id && String(row.student_id || row.user_id || row.id) === String(userData.id)) ||
+                (userData?.name && name.toLowerCase() === userData.name.toLowerCase())
+            );
             return {
-                ...s,
-                rank: idx + 1,
-                name: displayName,
-                initials: getInitials(displayName),
-                isYou: Boolean(s.isCurrentUser),
+                id: row.student_id || row.id || `entry-${idx}`,
+                rank: row.rank || idx + 1,
+                name,
+                score: Number(row.score ?? row.points ?? row.xp ?? 0),
+                badges: Number(row.total_badges ?? 0),
+                rareBadges: Number(row.rare_badges ?? 0),
+                initials: getInitials(name),
+                tone: tones[idx % tones.length],
+                isYou,
             };
         });
     }, [leaderboard, userData]);
 
     const topScore = entries[0]?.score || 1;
-    const youEntry = entries.find((e) => e.isYou) || entries[Math.min(2, entries.length - 1)];
+    const youEntry = entries.find((e) => e.isYou) || null;
     const aboveEntry = youEntry && youEntry.rank > 1 ? entries.find((e) => e.rank === youEntry.rank - 1) : null;
     const xpToNext = aboveEntry ? Math.max(0, aboveEntry.score - youEntry.score) : 0;
     const nextProgressPct = aboveEntry
@@ -212,6 +192,10 @@ const LeaderboardPage = ({ userData }) => {
                     <div className="lb-card">
                         {loading ? (
                             <div className="lb-loading">Loading rankings...</div>
+                        ) : entries.length === 0 ? (
+                            <div className="lb-loading">
+                                No ranked learners for this timeframe yet. Complete quizzes and badges to appear on the leaderboard!
+                            </div>
                         ) : (
                             <div className="lb-rows">
                                 {entries.map((entry) => {
@@ -243,7 +227,7 @@ const LeaderboardPage = ({ userData }) => {
                                                 <div className="lb-sub-meta">
                                                     <span>{entry.badges} badges</span>
                                                     <span>•</span>
-                                                    <span>{entry.streak}d streak</span>
+                                                    <span>{entry.rareBadges} rare</span>
                                                 </div>
                                             </div>
 

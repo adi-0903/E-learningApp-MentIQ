@@ -304,44 +304,19 @@ export function StudentDashboard({
                                 })}
                             </div>
                         ) : (
-                            <div className="sd-courses-grid">
-                                {[
-                                    { id: 'cat-1', title: 'Machine Learning Fundamentals', tag: 'Explore' },
-                                    { id: 'cat-2', title: 'Full Stack Development', tag: 'Popular' },
-                                    { id: 'cat-3', title: 'Data Analytics with Python', tag: 'New' },
-                                    { id: 'cat-4', title: 'UI/UX Design Basics', tag: 'Starter' },
-                                ].map((sample, idx) => (
-                                    <div
-                                        key={sample.id}
-                                        className="sd-course-card"
-                                        onClick={() => onEnrollCourse?.()}
-                                    >
-                                        <div
-                                            className="sd-course-thumb"
-                                            style={{ background: CATEGORY_GRADIENTS[idx % CATEGORY_GRADIENTS.length] }}
-                                        >
-                                            <span className="sd-course-pill enrolled">{sample.tag}</span>
-                                        </div>
-                                        <div className="sd-course-body">
-                                            <h3>{sample.title}</h3>
-                                            <div className="sd-course-foot">
-                                                <div className="sd-course-bar-wrap">
-                                                    <div className="sd-course-bar">
-                                                        <div className="sd-course-bar-fill" style={{ width: '0%' }} />
-                                                    </div>
-                                                    <span>0%</span>
-                                                </div>
-                                                <button
-                                                    type="button"
-                                                    className="sd-course-play"
-                                                    aria-label={`Browse ${sample.title}`}
-                                                >
-                                                    <Play size={12} fill="#ffffff" />
-                                                </button>
-                                            </div>
-                                        </div>
-                                    </div>
-                                ))}
+                            <div className="sd-empty-courses" style={{ padding: '28px 18px', textAlign: 'center', borderRadius: '14px', background: 'rgba(255,255,255,0.03)', border: '1px dashed rgba(148,163,184,0.22)' }}>
+                                <p style={{ margin: '0 0 12px', color: '#94a3b8', fontSize: '0.92rem' }}>
+                                    You haven&apos;t enrolled in any courses yet.
+                                </p>
+                                <button
+                                    type="button"
+                                    className="sd-link-btn"
+                                    onClick={() => onEnrollCourse?.()}
+                                    style={{ margin: '0 auto', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                                >
+                                    <span>Browse Course Catalog</span>
+                                    <ArrowRight size={13} />
+                                </button>
                             </div>
                         )}
                     </section>
@@ -540,22 +515,21 @@ export function StudentDashboard({
                         </button>
                     </div>
                     <div className="sd-badges-row">
-                        {(earnedBadges.length > 0
-                            ? earnedBadges
-                            : [
-                                { id: 'b1', badge: { name: 'Learning Star', rarity: 'COMMON' } },
-                                { id: 'b2', badge: { name: 'Quiz Champion', rarity: 'RARE' } },
-                                { id: 'b3', badge: { name: 'Course Pro', rarity: 'EPIC' } },
-                            ]
-                        ).map((item, idx) => (
-                            <div className={`sd-badge-tile ${earnedBadges.length === 0 ? 'locked' : ''}`} key={item.id || idx}>
-                                <div className={`sd-badge-hex tier-${idx % 3}`}>
-                                    <Award size={19} />
+                        {earnedBadges.length > 0 ? (
+                            earnedBadges.map((item, idx) => (
+                                <div className="sd-badge-tile" key={item.id || idx}>
+                                    <div className={`sd-badge-hex tier-${idx % 3}`}>
+                                        <Award size={19} />
+                                    </div>
+                                    <strong>{item.badge?.name || item.name || 'Badge'}</strong>
+                                    <span>{item.badge?.rarity || 'Earned'}</span>
                                 </div>
-                                <strong>{item.badge?.name || item.name || 'Badge'}</strong>
-                                <span>{earnedBadges.length > 0 ? (item.badge?.rarity || 'Earned') : 'Unlockable'}</span>
+                            ))
+                        ) : (
+                            <div style={{ width: '100%', padding: '16px 10px', textAlign: 'center', color: '#94a3b8', fontSize: '0.86rem' }}>
+                                Complete lessons and quizzes to earn your first badge.
                             </div>
-                        ))}
+                        )}
                     </div>
                 </div>
 

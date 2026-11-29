@@ -7,7 +7,16 @@ import sys
 def main():
     """Run administrative tasks."""
     import sys
+    import warnings
     from pathlib import Path
+
+    # Suppress google.api_core Python EOL FutureWarning if invoked from legacy Python 3.11
+    warnings.filterwarnings(
+        'ignore',
+        message=r'You are using a Python version .* google\.api_core',
+        category=FutureWarning,
+    )
+
     BASE_DIR = Path(__file__).resolve().parent
     # Add BASE_DIR to sys.path so apps.media can be imported
     sys.path.insert(0, str(BASE_DIR))

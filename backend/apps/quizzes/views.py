@@ -39,7 +39,8 @@ class QuizListCreateView(generics.ListCreateAPIView):
         return QuizListSerializer
 
     def get_queryset(self):
-        queryset = Quiz.objects.select_related('course')
+        from django.db.models import Count
+        queryset = Quiz.objects.select_related('course').annotate(_question_count=Count('questions')).order_by('-created_at')
         course_id = self.request.query_params.get('course')
         if course_id:
             queryset = queryset.filter(course_id=course_id)
@@ -47,6 +48,34 @@ class QuizListCreateView(generics.ListCreateAPIView):
         if self.request.user.role == 'student':
             queryset = queryset.filter(is_published=True)
         return queryset
+
+    def list(self, request, *args, **kwargs):
+        from django.db.models import Count, Max
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        items = list(page if page is not None else queryset)
+        quiz_ids = [q.id for q in items]
+        stats_rows = (
+            QuizAttempt.objects.filter(student=request.user, quiz_id__in=quiz_ids)
+            .values('quiz_id')
+            .annotate(attempts_count=Count('id'), best_score=Max('score'))
+            if quiz_ids else []
+        )
+        attempt_stats_map = {
+            row['quiz_id']: {
+                'attempts_count': row['attempts_count'],
+                'best_score': row['best_score'],
+            }
+            for row in stats_rows
+        }
+        serializer = self.get_serializer(
+            items,
+            many=True,
+            context={**self.get_serializer_context(), 'attempt_stats_map': attempt_stats_map},
+        )
+        if page is not None:
+            return self.get_paginated_response(serializer.data)
+        return Response(serializer.data)
 
     def create(self, request, *args, **kwargs):
         serializer = QuizCreateSerializer(data=request.data, context={'request': request})

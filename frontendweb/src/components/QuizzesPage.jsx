@@ -4,36 +4,6 @@ import './QuizzesPage.css';
 import api from '../api';
 import { extractList, extractApiError } from '../utils/helpers';
 
-const STARTER_QUIZZES = [
-    {
-        id: 'starter-quiz-python',
-        title: 'Python Basics Quiz',
-        question_count: 10,
-        total_marks: 10,
-        duration: 10,
-        theme: 'python',
-        isStarter: true,
-    },
-    {
-        id: 'starter-quiz-data',
-        title: 'Data Science Quiz',
-        question_count: 15,
-        total_marks: 15,
-        duration: 15,
-        theme: 'data',
-        isStarter: true,
-    },
-    {
-        id: 'starter-quiz-web',
-        title: 'Web Development Quiz',
-        question_count: 15,
-        total_marks: 15,
-        duration: 15,
-        theme: 'web',
-        isStarter: true,
-    },
-];
-
 const getQuizTheme = (title = '', index = 0) => {
     const t = title.toLowerCase();
     if (t.includes('python')) return 'python';
@@ -97,12 +67,11 @@ export function QuizzesPage({ onTakeQuiz, onBrowseCourses }) {
             setErrorMsg('');
             try {
                 const res = await api.get('quizzes/');
-                const list = extractList(res);
-                setQuizzes(list.length > 0 ? list : STARTER_QUIZZES);
+                setQuizzes(extractList(res));
             } catch (err) {
                 console.error('Error loading quizzes:', err);
                 setErrorMsg(extractApiError(err, 'Failed to load quizzes.'));
-                setQuizzes(STARTER_QUIZZES);
+                setQuizzes([]);
             } finally {
                 setIsLoading(false);
             }
@@ -113,9 +82,9 @@ export function QuizzesPage({ onTakeQuiz, onBrowseCourses }) {
     const normalizedQuizzes = useMemo(
         () =>
             quizzes.map((q, idx) => {
-                const questionCount = Number(q.question_count ?? q.questions?.length ?? 10);
+                const questionCount = Number(q.question_count ?? q.questions?.length ?? 0);
                 const totalMarks = Number(q.total_marks ?? questionCount);
-                const duration = Number(q.duration ?? 15);
+                const duration = Number(q.duration ?? 0);
                 const completed = Boolean(q.is_completed || q.completed || q.user_attempt || (q.attempts_count ?? 0) > 0);
                 return {
                     ...q,
@@ -123,6 +92,7 @@ export function QuizzesPage({ onTakeQuiz, onBrowseCourses }) {
                     totalMarks,
                     duration,
                     completed,
+                    bestScore: q.best_score,
                     theme: q.theme || getQuizTheme(q.title, idx),
                 };
             }),
@@ -137,11 +107,7 @@ export function QuizzesPage({ onTakeQuiz, onBrowseCourses }) {
     }, [normalizedQuizzes, activeTab]);
 
     const handleStart = (quiz) => {
-        if (quiz.isStarter) {
-            onBrowseCourses?.();
-        } else {
-            onTakeQuiz?.(quiz.id);
-        }
+        onTakeQuiz?.(quiz.id);
     };
 
     return (
@@ -178,6 +144,20 @@ export function QuizzesPage({ onTakeQuiz, onBrowseCourses }) {
                 <div className="qz-empty">
                     <Sparkles size={26} />
                     <p>Loading quizzes...</p>
+                </div>
+            ) : normalizedQuizzes.length === 0 ? (
+                <div className="qz-empty">
+                    <Sparkles size={32} />
+                    <h3>No quizzes available yet</h3>
+                    <p>Enroll in courses with interactive quizzes to test your knowledge here.</p>
+                    <button
+                        type="button"
+                        className="qz-start-btn"
+                        onClick={() => onBrowseCourses?.()}
+                    >
+                        <span>Explore Courses</span>
+                        <ArrowRight size={15} />
+                    </button>
                 </div>
             ) : visibleQuizzes.length === 0 ? (
                 <div className="qz-empty">

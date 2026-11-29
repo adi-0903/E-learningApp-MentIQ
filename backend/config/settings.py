@@ -93,6 +93,8 @@ INSTALLED_APPS = [
     'apps.admin_panel',
     'apps.offline',
     'apps.parents',
+    'apps.community',
+    'apps.assignments',
     'fcm_django',
 ]
 

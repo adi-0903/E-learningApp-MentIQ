@@ -181,7 +181,7 @@ export function MyCoursesPage({ onSelectCourse, userRole, onBrowseCourses, onOpe
 
     const handleEnrollFromWishlist = async (courseId) => {
         try {
-            await api.post(`courses/${courseId}/enroll/`);
+            await api.post('enrollments/enroll/', { course_id: courseId });
             const nextWishlist = wishlistIds.filter((id) => id !== courseId);
             setWishlistIds(nextWishlist);
             localStorage.setItem('mentiq_wishlist', JSON.stringify(nextWishlist));
@@ -200,8 +200,8 @@ export function MyCoursesPage({ onSelectCourse, userRole, onBrowseCourses, onOpe
                     progressValue: progress,
                     isCompleted: progress >= 100,
                     isWishlist: false,
-                    lessonsCount: c.total_lessons ?? c.lessons_count ?? 12,
-                    durationLabel: c.duration || '8h 20m',
+                    lessonsCount: c.total_lessons ?? c.lessons_count ?? 0,
+                    durationLabel: c.duration || 'Self-paced',
                 };
             }),
         [courses]
@@ -216,20 +216,18 @@ export function MyCoursesPage({ onSelectCourse, userRole, onBrowseCourses, onOpe
                 progressValue: 0,
                 isCompleted: false,
                 isWishlist: true,
-                lessonsCount: c.total_lessons ?? c.lessons_count ?? 24,
-                durationLabel: c.duration || '5h 40m',
+                lessonsCount: c.total_lessons ?? c.lessons_count ?? 0,
+                durationLabel: c.duration || 'Self-paced',
             }));
     }, [catalogCourses, wishlistIds, normalizedCourses]);
 
     const inProgressCount = normalizedCourses.filter((c) => !c.isCompleted).length;
     const completedCount = normalizedCourses.filter((c) => c.isCompleted).length;
     const totalHours = Math.round(normalizedCourses.reduce((sum, c) => sum + parseHours(c.duration), 0));
-    const avgRating = normalizedCourses.length
-        ? (
-            normalizedCourses.reduce((sum, c) => sum + Number(c.rating ?? 4.8), 0) /
-            normalizedCourses.length
-        ).toFixed(1)
-        : '4.8';
+    const ratedCourses = normalizedCourses.filter((c) => typeof c.rating === 'number' && !Number.isNaN(c.rating));
+    const avgRating = ratedCourses.length
+        ? (ratedCourses.reduce((sum, c) => sum + c.rating, 0) / ratedCourses.length).toFixed(1)
+        : '—';
 
     const visibleCourses = useMemo(() => {
         let list;
@@ -445,13 +443,12 @@ export function MyCoursesPage({ onSelectCourse, userRole, onBrowseCourses, onOpe
                                 <div className="mc-thumb-scrim" />
 
                                 <span
-                                    className={`mc-status-pill ${
-                                        course.isWishlist
+                                    className={`mc-status-pill ${course.isWishlist
                                             ? 'wishlist'
                                             : course.isCompleted
                                                 ? 'completed'
                                                 : 'in-progress'
-                                    }`}
+                                        }`}
                                 >
                                     {course.isCompleted && <CheckCircle2 size={12} />}
                                     {course.isWishlist && <Heart size={12} fill="currentColor" />}

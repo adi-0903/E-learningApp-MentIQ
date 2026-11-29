@@ -44,17 +44,42 @@ class QuizQuestionCreateSerializer(serializers.ModelSerializer):
 
 
 class QuizListSerializer(serializers.ModelSerializer):
-    """Quiz listing with basic info."""
+    """Quiz listing with basic info and per-student attempt summary."""
     course_title = serializers.CharField(source='course.title', read_only=True)
-    question_count = serializers.ReadOnlyField()
+    question_count = serializers.SerializerMethodField()
+    total_marks = serializers.SerializerMethodField()
+    attempts_count = serializers.SerializerMethodField()
+    best_score = serializers.SerializerMethodField()
+    is_completed = serializers.SerializerMethodField()
 
     class Meta:
         model = Quiz
         fields = [
             'id', 'title', 'description', 'course', 'course_title',
             'duration', 'passing_score', 'is_published',
-            'question_count', 'max_attempts', 'created_at',
+            'question_count', 'total_marks', 'attempts_count',
+            'best_score', 'is_completed', 'max_attempts', 'created_at',
         ]
+
+    def get_question_count(self, obj):
+        annotated = getattr(obj, '_question_count', None)
+        return annotated if annotated is not None else obj.question_count
+
+    def get_total_marks(self, obj):
+        return self.get_question_count(obj)
+
+    def _get_attempt_stats(self, obj):
+        stats_map = self.context.get('attempt_stats_map') or {}
+        return stats_map.get(obj.id, {})
+
+    def get_attempts_count(self, obj):
+        return self._get_attempt_stats(obj).get('attempts_count', 0)
+
+    def get_best_score(self, obj):
+        return self._get_attempt_stats(obj).get('best_score')
+
+    def get_is_completed(self, obj):
+        return self.get_attempts_count(obj) > 0
 
 
 class QuizDetailSerializer(serializers.ModelSerializer):

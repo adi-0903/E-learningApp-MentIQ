@@ -113,3 +113,33 @@ class StudentDashboardViewTests(TestCase):
         query_count = len(ctx.captured_queries)
         self.assertLessEqual(query_count, 37)
         print(f"\n[Student Dashboard Benchmark] {query_count} SQL queries executed for 10 courses (reduced from 56 queries baseline).")
+
+
+class StudentProgressAnalyticsTests(TestCase):
+    def test_progress_analytics_endpoint_returns_real_metrics_and_series(self):
+        from apps.lessons.models import Lesson
+        from apps.progress.models import CourseProgress, LessonProgress
+        from apps.quizzes.models import Quiz, QuizAttempt
+
+        teacher = User.objects.create_user(email='pa_t@mentiq.com', password='Password123!', name='T', role='teacher')
+        student = User.objects.create_user(email='pa_s@mentiq.com', password='Password123!', name='S', role='student')
+        course = Course.objects.create(teacher=teacher, title='Analytics Course', is_published=True)
+        Enrollment.objects.create(student=student, course=course, is_active=True)
+        lesson = Lesson.objects.create(course=course, title='L1', sequence_number=1)
+        LessonProgress.objects.create(student=student, lesson=lesson, completed=True, time_spent=3600)
+        CourseProgress.objects.create(student=student, course=course, progress_percentage=100.0)
+        quiz = Quiz.objects.create(course=course, title='Q1', is_published=True)
+        QuizAttempt.objects.create(student=student, quiz=quiz, score=4, total_questions=5, time_taken=1800)
+
+        client = APIClient()
+        client.force_authenticate(user=student)
+        res = client.get('/api/v1/students/progress-analytics/?timeframe=3m')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertTrue(res.data['success'])
+        data = res.data['data']
+        self.assertEqual(data['overall_progress'], 100.0)
+        self.assertEqual(data['courses_done'], 1)
+        self.assertEqual(data['learning_hours'], 1.5)
+        self.assertEqual(data['quiz_accuracy'], 80.0)
+        self.assertEqual(len(data['series']), 3)
+
